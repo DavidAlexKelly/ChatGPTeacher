@@ -1,6 +1,6 @@
 # Learning Club: plan for version 2
 
-Status: draft for approval. The code in this repo is still version 1, an eight-stage study journal. This plan replaces it.
+Status: approved, with building paused. The code on `main` is still version 1, an eight-stage study journal, which this plan replaces. To pick up the work, read [docs/PROJECT.md](docs/PROJECT.md) and then [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## 1. The idea
 

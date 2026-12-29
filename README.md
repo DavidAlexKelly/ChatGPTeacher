@@ -1,5 +1,7 @@
 # Learning Club
 
+> This describes version 1, which is being replaced. For the new direction, read [docs/PROJECT.md](docs/PROJECT.md) and [docs/ROADMAP.md](docs/ROADMAP.md).
+
 An app for an after-school club that teaches kids how to learn. Each kid picks a topic and takes it through eight stages: choose, predict, plan, investigate, recall, teach, prove and reflect. An AI coaches, code enforces the rules, and a mentor decides whether the kid really understands.
 
 This is a prototype. Try it with adults playing the kids first, and read [Before real kids use it](#before-real-kids-use-it).
