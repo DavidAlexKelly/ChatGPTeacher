@@ -1,10 +1,13 @@
 #![allow(dead_code)]
 use async_trait::async_trait;
 use axum::{Router, body::Body, extract::ConnectInfo, http::Request};
-use club_core::project::Note;
+use club_core::course::Lesson;
 use club_server::{
     App,
-    ai::{AiError, AiResult, Answered, Mark, Model, TutorJob, Verdict, demo::Demo, skills::Skills},
+    ai::{
+        AiError, AiResult, BuildJob, Meter, Model, TeachJob, Used, Verdict, demo::Demo,
+        skills::Skills,
+    },
     auth,
     db::Db,
     router,
@@ -14,73 +17,124 @@ use serde_json::{Value, json};
 use std::{
     net::SocketAddr,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tower::ServiceExt;
 
-/// The demo model with parts that can be made to misbehave.
+/// The scripted model with parts that can be made to misbehave, even halfway.
 #[derive(Default)]
-pub struct Fake {
-    pub coach_down: bool,
+pub struct Fake(pub Mutex<Mood>);
+
+#[derive(Default)]
+pub struct Mood {
+    pub teacher_down: bool,
     pub checker_down: bool,
     pub screen_down: bool,
-    pub marking_down: bool,
-    pub always_reject: bool,
     pub concern: bool,
-    pub reply: Option<String>,
+    /// How many replies the checker turns down.
+    pub reject: usize,
+    pub bad_build_check: usize,
     pub slow_ms: u64,
-    pub seen: Mutex<Vec<TutorJob>>,
+    /// Lessons to send instead of the script, first one first.
+    pub lessons: Vec<Lesson>,
+    /// Builder replies to send instead of the script.
+    pub files: Vec<String>,
+    pub jobs: Vec<TeachJob>,
+    pub rejections: Vec<String>,
+    pub builds: Vec<BuildJob>,
+}
+
+const DEMO: Demo = Demo { slow: false };
+
+impl Fake {
+    pub fn set(&self, f: impl FnOnce(&mut Mood)) {
+        f(&mut self.0.lock().unwrap());
+    }
+    pub fn get<T>(&self, f: impl FnOnce(&Mood) -> T) -> T {
+        f(&self.0.lock().unwrap())
+    }
 }
 
 fn down<T>() -> AiResult<T> {
     Err(AiError("down".into()))
 }
+fn verdict(ok: bool) -> AiResult<Verdict> {
+    Ok(Verdict {
+        ok,
+        reason: if ok { "" } else { "the checker said no" }.into(),
+    })
+}
 
 #[async_trait]
 impl Model for Fake {
-    async fn tutor(&self, job: &TutorJob, rejected: Option<(&str, &str)>) -> AiResult<String> {
-        self.seen.lock().unwrap().push(job.clone());
-        tokio::time::sleep(std::time::Duration::from_millis(self.slow_ms)).await;
-        if self.coach_down {
+    async fn teach(
+        &self,
+        job: &TeachJob,
+        rejected: Option<(&Lesson, &str)>,
+        m: &Meter,
+    ) -> AiResult<Lesson> {
+        let slow = {
+            let mut s = self.0.lock().unwrap();
+            s.jobs.push(job.clone());
+            s.rejections.extend(rejected.map(|r| r.1.to_string()));
+            s.slow_ms
+        };
+        tokio::time::sleep(Duration::from_millis(slow)).await;
+        m.add(Used {
+            model: "big".into(),
+            input: 100,
+            cached: 60,
+            output: 10,
+        });
+        let next = {
+            let mut s = self.0.lock().unwrap();
+            if s.teacher_down {
+                return down();
+            }
+            (!s.lessons.is_empty()).then(|| s.lessons.remove(0))
+        };
+        match next {
+            Some(l) => Ok(l),
+            None => DEMO.teach(job, rejected, m).await,
+        }
+    }
+    async fn check(&self, _: &TeachJob, _: &Lesson, _: &Meter) -> AiResult<Verdict> {
+        let mut s = self.0.lock().unwrap();
+        if s.checker_down {
             return down();
         }
-        match &self.reply {
-            Some(r) => Ok(r.clone()),
-            None => Demo.tutor(job, rejected).await,
-        }
+        let ok = s.reject == 0;
+        s.reject = s.reject.saturating_sub(1);
+        verdict(ok)
     }
-    async fn check(&self, job: &TutorJob, reply: &str) -> AiResult<Verdict> {
-        if self.checker_down {
+    async fn concern(&self, _: &str, _: &Meter) -> AiResult<Option<String>> {
+        let s = self.0.lock().unwrap();
+        if s.screen_down {
             return down();
         }
-        if self.always_reject {
-            return Ok(Verdict {
-                ok: false,
-                reason: "no".into(),
-            });
-        }
-        Demo.check(job, reply).await
+        Ok(s.concern.then(|| "sounds unsafe".into()))
     }
-    async fn concern(&self, _: &str) -> AiResult<Option<String>> {
-        if self.screen_down {
-            return down();
-        }
-        Ok(self.concern.then(|| "sounds unsafe".into()))
-    }
-    async fn write_quiz(&self, q: &str, n: &[Note]) -> AiResult<Vec<(String, String)>> {
-        Demo.write_quiz(q, n).await
-    }
-    async fn mark_quiz(&self, a: &[Answered<'_>]) -> AiResult<Vec<Mark>> {
-        if self.marking_down {
-            down()
-        } else {
-            Demo.mark_quiz(a).await
+    async fn build(
+        &self,
+        job: &BuildJob,
+        on_text: &(dyn Fn(&str) + Send + Sync),
+        m: &Meter,
+    ) -> AiResult<String> {
+        let next = {
+            let mut s = self.0.lock().unwrap();
+            s.builds.push(job.clone());
+            (!s.files.is_empty()).then(|| s.files.remove(0))
+        };
+        match next {
+            Some(t) => Ok(t),
+            None => DEMO.build(job, on_text, m).await,
         }
     }
-    async fn addresses(&self, q: &str, a: &str) -> AiResult<bool> {
-        Demo.addresses(q, a).await
-    }
-    async fn talk_questions(&self, p: &str) -> AiResult<Vec<String>> {
-        Demo.talk_questions(p).await
+    async fn check_build(&self, _: &BuildJob, _: &str, _: &Meter) -> AiResult<Verdict> {
+        let mut s = self.0.lock().unwrap();
+        let ok = s.bad_build_check == 0;
+        s.bad_build_check = s.bad_build_check.saturating_sub(1);
+        verdict(ok)
     }
 }
 
@@ -119,7 +173,7 @@ impl Club {
             })
             .unwrap();
         Club {
-            http: router(app.clone(), None),
+            http: router(app.clone(), None, None),
             app,
             mentor,
             kid,
@@ -157,14 +211,81 @@ impl Club {
         assert_eq!(code, 200, "{path}: {v}");
         v
     }
-    pub async fn act(&self, body: Value) -> Value {
-        self.k("/action", body).await
+    pub async fn state(&self) -> Value {
+        let (code, v) = self.call(&self.kid, "GET", "/kid/state", Value::Null).await;
+        assert_eq!(code, 200, "{v}");
+        v
+    }
+    /// Waits until the child's state looks right.
+    pub async fn until(&self, what: &str, f: impl Fn(&Value) -> bool) -> Value {
+        for _ in 0..400 {
+            let v = self.state().await;
+            if f(&v["course"]) {
+                return v;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("never happened: {what}\n{:#}", self.state().await);
+    }
+    /// Waits for the teacher and gives the newest thing they said.
+    pub async fn reply(&self) -> Value {
+        let v = self
+            .until("a reply", |c| {
+                c["thinking"] == false && c["turns"][0].is_object()
+            })
+            .await;
+        v["course"]["turns"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()
+            .clone()
+    }
+    pub async fn start(&self) -> Value {
+        self.k(
+            "/course",
+            json!({"idea": "a knight and wizard game", "age": 11, "experience": "none"}),
+        )
+        .await;
+        self.reply().await
     }
     pub async fn say(&self, text: &str) -> Value {
-        self.k("/message", json!({ "text": text })).await
+        self.k("/say", json!({ "text": text })).await;
+        self.reply().await
     }
-    pub async fn next(&self, from: &str) -> Value {
-        self.k("/advance", json!({ "from": from })).await
+    /// Answers the open question by its options' words, in order.
+    pub async fn answer(&self, turn: &Value, words: &[&str]) -> Value {
+        let q = turn["blocks"].as_array().unwrap().last().unwrap();
+        let shown = q["options"].as_array().unwrap();
+        let picks: Vec<usize> = words
+            .iter()
+            .map(|w| {
+                shown
+                    .iter()
+                    .position(|o| o.as_str().unwrap().contains(w))
+                    .unwrap()
+            })
+            .collect();
+        self.k("/answer", json!({"turn": turn["id"], "picks": picks}))
+            .await;
+        self.reply().await
+    }
+    /// Plays the part of the child's app: says the waiting build works.
+    pub async fn passes(&self) -> Value {
+        let v = self
+            .until("a build to test", |c| c["to_check"][0].is_object())
+            .await;
+        let id = v["course"]["to_check"][0]["id"].as_i64().unwrap();
+        self.k(&format!("/checked/{id}"), json!({"errors": []}))
+            .await;
+        self.reply().await
+    }
+    /// From the form to the first working piece. Gives the reply after it.
+    pub async fn first_piece(&self) -> Value {
+        let q = self.start().await;
+        let q = self.answer(&q, &["It checks"]).await;
+        self.answer(&q, &["Fireballs"]).await;
+        self.passes().await
     }
     pub async fn m(&self, path: &str, body: Value) -> Value {
         let (code, v) = self
@@ -190,100 +311,4 @@ impl Club {
         assert_eq!(code, 200, "{v}");
         v
     }
-
-    /// Walks the kid honestly to the start of a stage.
-    pub async fn reach(&self, stage: &str) {
-        self.k("/project", json!({})).await;
-        if stage == "choose" {
-            return;
-        }
-        self.act(json!({"type": "set_question", "text": "How do sharks find their food?"}))
-            .await;
-        self.act(json!({"type": "submit_question"})).await;
-        self.m("/decide", json!({"what": "question", "ok": true}))
-            .await;
-        self.next("choose").await;
-        if stage == "predict" {
-            return;
-        }
-        for t in [
-            "sharks have many teeth",
-            "they live in oceans",
-            "some are really big",
-        ] {
-            self.act(json!({"type": "add_know", "text": t, "confidence": 4}))
-                .await;
-        }
-        for t in ["they smell blood far away", "maybe their eyes glow"] {
-            self.act(json!({"type": "add_guess", "text": t, "confidence": 2}))
-                .await;
-        }
-        self.next("predict").await;
-        if stage == "plan" {
-            return;
-        }
-        for m in [
-            "Read both and take notes",
-            "Read both, take notes, then compare what they say",
-        ] {
-            self.act(json!({"type": "save_plan", "sources": ["Library book", "Aquarium guide"], "method": m})).await;
-        }
-        self.act(json!({"type": "submit_plan"})).await;
-        self.m("/decide", json!({"what": "plan", "ok": true})).await;
-        self.next("plan").await;
-        if stage == "investigate" {
-            return;
-        }
-        let v = self.say("Where should I start looking").await;
-        let id = v["project"]["messages"].as_array().unwrap().last().unwrap()["id"].clone();
-        self.act(
-            json!({"type": "check_claim", "message_id": id, "claim": "Testing beats rereading",
-            "checked_in": "A science site", "verdict": "true"}),
-        )
-        .await;
-        for t in NOTES {
-            self.act(json!({"type": "add_note", "text": t, "source": "Library book", "gap": null}))
-                .await;
-        }
-        self.next("investigate").await;
-        if stage == "recall" {
-            return;
-        }
-        self.k("/quiz/start", json!({"predicted": 60})).await;
-        self.k("/quiz/submit", json!({ "answers": NOTES })).await;
-        self.next("recall").await;
-        if stage == "teach" {
-            return;
-        }
-        self.say(
-            &"Sharks use smell and tiny electric senses to track down prey in dark water. "
-                .repeat(4),
-        )
-        .await;
-        for t in [
-            "Prey means the animal that is being hunted by another",
-            "It happens because muscles make little bits of electricity",
-            "For example a flatfish hiding under sand still gets found",
-        ] {
-            self.say(t).await;
-        }
-        self.next("teach").await;
-        if stage == "prove" {
-            return;
-        }
-        self.m(
-            "/score",
-            json!({"accuracy": 3, "depth": 3, "answering": 3, "knows_limits": 3}),
-        )
-        .await;
-        self.next("prove").await;
-    }
 }
-
-pub const NOTES: [&str; 5] = [
-    "Great whites can smell tiny amounts of blood in water",
-    "Shark teeth fall out and grow back all their life",
-    "Some sharks lay eggs while others have live babies",
-    "Hammerhead eyes sit far apart so they see wide",
-    "Whale sharks eat plankton even though they are huge",
-];

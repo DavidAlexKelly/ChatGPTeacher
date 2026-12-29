@@ -3,9 +3,10 @@ name = "club-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Learning Club rules: stages, gates, hints and scoring. No network, no database."
+description = "The Learning Club's rules: what the teacher may do, and what is safe."
 
 [dependencies]
+schemars = "1"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]

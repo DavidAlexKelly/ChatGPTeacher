@@ -3,7 +3,7 @@ use club_server::{
     App,
     ai::{Model, claude::Claude, demo::Demo, skills::Skills},
     db::Db,
-    router, seed,
+    router, seed, teacher,
 };
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -22,6 +22,9 @@ struct Args {
     /// Folder with the built app screens.
     #[arg(long, env = "CLUB_WEB", default_value = "app/dist")]
     web_dir: PathBuf,
+    /// Folder with the libraries children's projects can use.
+    #[arg(long, env = "CLUB_LIB", default_value = "app/lib")]
+    lib_dir: PathBuf,
     /// Read the AI skills from this folder instead of the built-in copies.
     #[arg(long, env = "CLUB_SKILLS")]
     skills_dir: Option<PathBuf>,
@@ -49,7 +52,7 @@ async fn run() -> Result<(), Failure> {
     let args = Args::parse();
     let skills = Skills::load(args.skills_dir.as_deref())?;
     let model: Arc<dyn Model> = if args.demo {
-        Arc::new(Demo)
+        Arc::new(Demo::default())
     } else {
         const HELP: &str = "Set ANTHROPIC_API_KEY, or add --demo to try the app without one.";
         let client = anthropic::Client::from_env()
@@ -57,7 +60,7 @@ async fn run() -> Result<(), Failure> {
         let claude = Claude::new(client, skills.clone());
         match claude.ready().await {
             Ok(None) => {}
-            Ok(Some(e)) => println!("Couldn't reach Claude just now, so chats may fail: {e}"),
+            Ok(Some(e)) => println!("Couldn't reach Claude just now, so lessons may fail: {e}"),
             Err(e) => return Err(format!("Claude can't be used: {e}\n{HELP}").into()),
         }
         Arc::new(claude)
@@ -96,6 +99,11 @@ async fn run() -> Result<(), Failure> {
             "No built screens found, so this only serves the API. See README.md to build them."
         );
     }
+    let lib = args.lib_dir.join("three").exists().then_some(args.lib_dir);
+    if lib.is_none() {
+        println!("No libraries found, so projects can't use 3D or Python. See README.md.");
+    }
+    teacher::resume(&app).map_err(|e| e.1)?;
     let listener = tokio::net::TcpListener::bind(args.bind).await?;
     println!(
         "Learning Club is running at http://{}",
@@ -103,7 +111,7 @@ async fn run() -> Result<(), Failure> {
     );
     let serving = axum::serve(
         listener,
-        router(app, web).into_make_service_with_connect_info::<SocketAddr>(),
+        router(app, web, lib).into_make_service_with_connect_info::<SocketAddr>(),
     );
     // Live-update connections never end by themselves, so don't wait for them.
     tokio::select! {

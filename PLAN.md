@@ -1,6 +1,6 @@
 # Learning Club: plan for version 2
 
-Status: approved, with building paused. The code on `main` is still version 1, an eight-stage study journal, which this plan replaces. To pick up the work, read [docs/PROJECT.md](docs/PROJECT.md) and then [docs/ROADMAP.md](docs/ROADMAP.md).
+Status: built, and tested with scripted replies. **The real AI has not taught or built anything yet**, so whether it teaches well is still open. See [docs/ROADMAP.md](docs/ROADMAP.md) for what's left.
 
 ## 1. The idea
 
@@ -33,9 +33,9 @@ There's no fixed lesson plan, lesson length or list of topics. A 9-year-old maki
 
 ## 3. What the AI can do
 
-The AI runs the lesson as a conversation, with a set of tools it can use in any order:
+The AI runs the lesson as a conversation, choosing from these in any order:
 
-| Tool | What it does |
+| What | How it works |
 |---|---|
 | Ask | A question to tap or type: choose, order, match, predict, explain |
 | Show code | Code that types itself out, with explanations |
@@ -46,7 +46,7 @@ The AI runs the lesson as a conversation, with a set of tools it can use in any 
 
 Demos and projects are both small programs the AI writes, shown in a safe window in the app. That one window covers websites, games, simulations, algorithms and pictures of networks, so there are no separate modes to build. Python can run in it too.
 
-The quality comes from the AI's instructions and what it knows about the child. A first draft is in [`skills/v2/teacher.md`](skills/v2/teacher.md).
+The quality comes from the AI's instructions and what it knows about the child. A first draft is in [`skills/teacher.md`](skills/teacher.md).
 
 **What the AI is given each time:** age, ability, the project and its code, the plan, what the child has understood or got wrong, what they enjoy, recent conversation, and the mentor's notes.
 
@@ -54,7 +54,7 @@ The quality comes from the AI's instructions and what it knows about the child. 
 
 The AI decides how to teach. The app enforces only these rules:
 
-- **Learn first, then build.** The build tool stays locked until the child has answered at least one question on the concept and the AI has judged that they understand it. Asking nicely doesn't skip it.
+- **Learn first, then build.** Building stays locked until the child has answered at least one question on the concept and the AI has judged that they understand it. Asking nicely doesn't skip it.
 - **It has to work.** The app test-runs everything the AI builds before the child sees it. Errors go back to the AI to fix.
 - **Nothing gets lost.** Every build makes a save point the child can go back to.
 - **Computer science only.** Other topics are steered back to the project.

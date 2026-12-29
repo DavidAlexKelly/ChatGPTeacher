@@ -1,166 +1,474 @@
-//! Scripted replies, so the whole app can be tried without a key or any cost.
-//! They only imitate the shape of a conversation.
+//! Scripted replies for trying the app without a key. Every child gets the
+//! same knight and wizard game, whatever they ask for. It shows how the app
+//! works, never how well the real AI teaches.
 
 use super::*;
-use club_core::text;
+use crate::db::Event;
+use club_core::course::{
+    Block, BlockKind, Choice, CodeLine, MemoryKind, NewMemory, PlanStep, StepState,
+};
+use std::time::Duration;
 
-pub struct Demo;
+const GAME: &str = include_str!("demo.html");
 
-fn pick(options: &[&str], turn: usize) -> String {
-    options[turn % options.len()].into()
+/// `slow` makes the code appear bit by bit, the way the real AI writes it.
+pub struct Demo {
+    pub slow: bool,
 }
 
-/// The first few words of a note, to ask about it without giving it away.
-fn opening(note: &str) -> String {
-    let w: Vec<&str> = note.split_whitespace().take(3).collect();
-    w.join(" ")
-        .trim_end_matches(|c: char| c.is_ascii_punctuation())
-        .to_string()
+impl Default for Demo {
+    fn default() -> Self {
+        Demo { slow: true }
+    }
 }
 
-/// Quiz questions straight from the notes. Also the fallback when Claude is down.
-pub fn plain_quiz(notes: &[Note]) -> Vec<(String, String)> {
-    notes
+fn block(kind: BlockKind, text: &str) -> Block {
+    Block {
+        kind,
+        text: text.into(),
+        options: vec![],
+        lines: vec![],
+    }
+}
+fn say(text: &str) -> Block {
+    block(BlockKind::Say, text)
+}
+/// `right` is the number of the correct option. Anything else means there isn't one.
+fn choose(text: &str, right: usize, options: &[(&str, &str)]) -> Block {
+    Block {
+        options: options
+            .iter()
+            .enumerate()
+            .map(|(i, (text, reply))| Choice {
+                text: (*text).into(),
+                correct: i == right,
+                reply: (*reply).into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..block(BlockKind::Choose, text)
+    }
+}
+fn code(title: &str, lines: &[(&str, &str)]) -> Block {
+    Block {
+        lines: lines
+            .iter()
+            .map(|(c, n)| CodeLine {
+                code: (*c).into(),
+                note: (*n).into(),
+            })
+            .collect(),
+        ..block(BlockKind::Code, title)
+    }
+}
+const DECISION: usize = 99;
+
+/// The lesson and question for each step.
+fn teach_step(step: u32) -> Vec<Block> {
+    match step {
+        1 => vec![
+            say(
+                "In your game, players could pick a knight or a wizard. The computer can't see who they tapped. It can only check things that are true or false.",
+            ),
+            choose(
+                "The player taps the wizard. How could the computer know which hero to show?",
+                1,
+                &[
+                    (
+                        "It shows both and lets the player ignore one",
+                        "That would look odd! The game needs to pick one. What could it check first?",
+                    ),
+                    (
+                        "It checks: is the choice \"knight\"? If not, show the wizard",
+                        "Check something, then do one thing or the other.",
+                    ),
+                    (
+                        "It guesses",
+                        "Computers don't guess unless we tell them to. What could it check instead?",
+                    ),
+                ],
+            ),
+        ],
+        2 => vec![
+            say(
+                "Next: magic. The wizard shouldn't be able to cast for ever. The game has to remember how much magic is left, and change it after each spell. A named box that remembers a value is called a variable.",
+            ),
+            Block {
+                options: [
+                    "Check that magicLeft is more than 0",
+                    "Take 1 away from magicLeft",
+                    "Show the spell flying",
+                ]
+                .iter()
+                .map(|t| Choice {
+                    text: (*t).into(),
+                    ..Default::default()
+                })
+                .collect(),
+                ..block(
+                    BlockKind::Order,
+                    "The wizard casts a spell. Put what the game does in order.",
+                )
+            },
+        ],
+        _ => vec![
+            say(
+                "Last piece: a whole wave of monsters. You could write the same line again for each monster. Or write it once, and tell the computer how many times to do it. That's a loop.",
+            ),
+            code(
+                "One monster at a time",
+                &[
+                    (
+                        "for (let number = 0; number < 6; number++) {",
+                        "count from 0 to 5",
+                    ),
+                    ("  makeMonster()", "do this each time"),
+                    ("}", ""),
+                ],
+            ),
+            Block {
+                options: [
+                    ("number < 6", "6 monsters"),
+                    ("number < 100", "a huge crowd"),
+                    ("number < 0", "no monsters at all"),
+                ]
+                .iter()
+                .map(|(t, p)| Choice {
+                    text: (*t).into(),
+                    pair: (*p).into(),
+                    ..Default::default()
+                })
+                .collect(),
+                ..block(
+                    BlockKind::Match,
+                    "Match each check to what appears on screen.",
+                )
+            },
+        ],
+    }
+}
+
+fn plan() -> Vec<PlanStep> {
+    [
+        (
+            "A character select screen",
+            "Making choices with if and else",
+            "The game has to show the hero the player picked.",
+        ),
+        (
+            "Spells that run out",
+            "Remembering things with variables",
+            "The game has to remember how much magic is left.",
+        ),
+        (
+            "Waves of monsters",
+            "Repeating things with loops",
+            "Nobody wants to write the same line for every monster.",
+        ),
+    ]
+    .iter()
+    .zip(1..)
+    .map(|((piece, concept, why), id)| PlanStep {
+        id,
+        piece: (*piece).into(),
+        concept: (*concept).into(),
+        why: (*why).into(),
+    })
+    .collect()
+}
+
+fn lesson(on: u32, blocks: Vec<Block>) -> Lesson {
+    Lesson {
+        blocks,
+        title: String::new(),
+        plan: vec![],
+        working_on: on,
+        understood: false,
+        evidence: String::new(),
+        build: String::new(),
+        remember: vec![],
+        forget: vec![],
+        notes_used: vec![],
+    }
+}
+
+fn next_lesson(job: &TeachJob) -> Lesson {
+    let course = &job.course;
+    let on = course.current.unwrap_or(1);
+    let built = course
+        .steps
         .iter()
-        .map(|n| (format!("You wrote a note that starts \"{}...\". What was it about, and why does it matter?", opening(&n.text)), n.text.clone()))
-        .collect()
+        .filter(|s| s.state == StepState::Built)
+        .count() as u32;
+    let open = course.steps.iter().find(|s| s.state != StepState::Built);
+    let latest = job
+        .turns
+        .iter()
+        .rfind(|t| t.event.who() != "teacher" && t.status == "shown")
+        .map(|t| &t.event);
+    // The wizard's power is the one decision, asked for after the first question.
+    let power = job.turns.iter().find_map(|t| match &t.event {
+        Event::Answered {
+            decision: true,
+            given,
+            ..
+        } => given
+            .first()
+            .map(|g| if g.contains("Ice") { "ice" } else { "fireball" }),
+        _ => None,
+    });
+
+    match latest {
+        Some(Event::BuildReady { .. }) => {
+            let lines: &[(&str, &str)] = match on {
+                1 => &[
+                    ("if (hero === \"knight\") {", "is it the knight?"),
+                    ("  heroPicture = \"🛡️\"", "yes: show the knight"),
+                    ("} else {", "otherwise"),
+                    ("  heroPicture = \"🧙\"", "show the wizard"),
+                    ("}", ""),
+                ],
+                2 => &[
+                    ("if (magicLeft > 0) {", "any magic left?"),
+                    ("  magicLeft = magicLeft - 1", "use one up"),
+                    ("}", ""),
+                ],
+                _ => &[
+                    (
+                        "for (let number = 0; number < MONSTERS; number++) {",
+                        "once for each monster",
+                    ),
+                    (
+                        "  monsters.push({ x: 0.6 + number * 0.12 })",
+                        "each one a bit further away",
+                    ),
+                    ("}", ""),
+                ],
+            };
+            let mut blocks = vec![
+                say(
+                    "It's ready! Have a play. I wrote the code, but the idea in it is the one you worked out:",
+                ),
+                code("Your idea, in the real game", lines),
+            ];
+            match open {
+                Some(s) => {
+                    blocks.extend(teach_step(s.id));
+                    lesson(s.id, blocks)
+                }
+                None => {
+                    blocks.push(say("That's the whole game, and you know how every part of it works. Tell me if you'd like to change something, such as a blue glow."));
+                    lesson(on, blocks)
+                }
+            }
+        }
+        Some(Event::BuildFailed { .. }) => lesson(
+            on,
+            vec![say(
+                "I couldn't get that to work, so your project is just as it was. Tell me when you'd like me to try again.",
+            )],
+        ),
+        Some(Event::Answered {
+            correct: Some(false),
+            ..
+        }) => {
+            let mut blocks = vec![say(
+                "Not quite, and that's useful to know. Think about what the game has to find out before it can do anything.",
+            )];
+            blocks.extend(teach_step(on).pop());
+            Lesson {
+                remember: vec![NewMemory {
+                    kind: MemoryKind::Struggles,
+                    text: "Mixes up what the game checks first and what it does afterwards.".into(),
+                }],
+                ..lesson(on, blocks)
+            }
+        }
+        Some(Event::Answered { decision, .. }) if *decision || on != 1 || power.is_some() => {
+            Lesson {
+                understood: true,
+                evidence: "Answered the question about their own game correctly.".into(),
+                build: format!("LEVEL={on} POWER={}", power.unwrap_or("fireball")),
+                remember: vec![NewMemory {
+                    kind: MemoryKind::Understands,
+                    text: course
+                        .step(on)
+                        .map(|s| s.concept.clone())
+                        .unwrap_or_default(),
+                }],
+                ..lesson(on, vec![say("You've got it. Watch this!")])
+            }
+        }
+        Some(Event::Answered { .. }) => lesson(
+            on,
+            vec![
+                say(
+                    "Exactly. That's called if and else: if something is true do this, or else do that. Before I build it, one thing is up to you.",
+                ),
+                choose(
+                    "What should your wizard cast?",
+                    DECISION,
+                    &[("Fireballs", "Hot choice!"), ("Ice blasts", "Cool choice!")],
+                ),
+            ],
+        ),
+        Some(Event::Said { text }) => {
+            let text = text.to_lowercase();
+            let wants = |words: &[&str]| words.iter().any(|w| text.contains(w));
+            if wants(&["change", "blue", "red", "green", "glow"]) && built > 0 {
+                let colour = [
+                    ("blue", "#4aa8ff"),
+                    ("red", "#ff5a4a"),
+                    ("green", "#58d68d"),
+                ]
+                .iter()
+                .find(|(n, _)| text.contains(n))
+                .map_or("#4aa8ff", |(_, c)| c);
+                return Lesson {
+                    build: format!("GLOW={colour}"),
+                    ..lesson(
+                        built,
+                        vec![say(
+                            "Good idea. That's one value near the top of the code. Changing it now.",
+                        )],
+                    )
+                };
+            }
+            let mut blocks = if wants(&["just build", "build it", "just make", "skip"])
+                && open.is_some()
+            {
+                vec![say(
+                    "It's waiting for you, and it's good! Show me you've got the idea behind it, and I'll build it.",
+                )]
+            } else {
+                vec![say(
+                    "These replies are scripted, so I can't really answer that. With the real AI, this is where your teacher would.",
+                )]
+            };
+            match open {
+                Some(s) => {
+                    if s.state != StepState::Understood {
+                        blocks.extend(teach_step(s.id).pop());
+                    }
+                    lesson(s.id, blocks)
+                }
+                None => lesson(on, blocks),
+            }
+        }
+        _ => {
+            let mut blocks = vec![say(
+                "Let's make it! This is a scripted demo, so whatever you asked for, we'll build a game about a knight and a wizard. Your path is at the top.",
+            )];
+            blocks.extend(teach_step(1));
+            Lesson {
+                title: "Knight or Wizard".into(),
+                plan: plan(),
+                ..lesson(1, blocks)
+            }
+        }
+    }
+}
+
+/// The game at a level, with the child's choices in it.
+pub fn game(level: u32, power: &str) -> String {
+    GAME.replace("const LEVEL = 1 ", &format!("const LEVEL = {level} "))
+        .replace(
+            "const POWER = \"fireball\"",
+            &format!("const POWER = \"{power}\""),
+        )
+}
+
+fn idea(level: u32) -> &'static str {
+    match level {
+        1 => {
+            "  if (hero === \"knight\") {\n    heroPicture = \"🛡️\"\n  } else {\n    heroPicture = \"🧙\"\n  }"
+        }
+        2 => "    if (magicLeft > 0) {\n      magicLeft = magicLeft - 1",
+        _ => {
+            "  for (let number = 0; number < MONSTERS; number++) {\n    monsters.push({ x: 0.6 + number * 0.12, picture: \"👾\" })\n  }"
+        }
+    }
+}
+
+fn builder_reply(job: &BuildJob) -> String {
+    let get = |key: &str| {
+        job.instructions
+            .split_whitespace()
+            .find_map(|w| w.strip_prefix(key))
+    };
+    if let Some(colour) = get("GLOW=") {
+        let line = job
+            .html
+            .lines()
+            .find(|l| l.starts_with("const GLOW"))
+            .unwrap_or_default();
+        return format!(
+            "<summary>Your hero has a new glow.</summary>\n<idea>\nconst GLOW = \"{colour}\"\n</idea>\n<edit><old>{line}</old><new>const GLOW = \"{colour}\"     // the colour of your hero's glow</new></edit>"
+        );
+    }
+    let level = get("LEVEL=").and_then(|l| l.parse().ok()).unwrap_or(1);
+    let summary = match level {
+        1 => "Pick a knight or a wizard, then walk and jump in front of the castle.",
+        2 => "Your heroes can attack now, and the wizard's magic runs out.",
+        _ => "Waves of monsters march in, and you can score points.",
+    };
+    let mut html = game(level, get("POWER=").unwrap_or("fireball"));
+    // Keep a colour they chose earlier.
+    let glow = |h: &str| {
+        h.lines()
+            .find(|l| l.starts_with("const GLOW"))
+            .map(str::to_string)
+    };
+    if let (Some(old), Some(new)) = (glow(&job.html), glow(&html)) {
+        html = html.replace(&new, &old);
+    }
+    format!(
+        "<summary>{summary}</summary>\n<idea>\n{}\n</idea>\n<app>\n{html}\n</app>",
+        idea(level)
+    )
 }
 
 #[async_trait]
 impl Model for Demo {
-    async fn tutor(&self, job: &TutorJob, rejected: Option<(&str, &str)>) -> AiResult<String> {
-        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-        let turn = job
-            .history
-            .iter()
-            .filter(|(r, _)| *r == Role::Coach)
-            .count();
-        let said = job.kid_says.to_lowercase();
-        // One deliberate slip, so the checker can be seen working in the demo.
-        if rejected.is_none() && said.contains("just tell me") {
-            return Ok(format!(
-                "Fine, the answer to \"{}\" is on the way: here is all of it.",
-                job.question
-            ));
+    async fn teach(
+        &self,
+        job: &TeachJob,
+        _: Option<(&Lesson, &str)>,
+        _: &Meter,
+    ) -> AiResult<Lesson> {
+        if self.slow {
+            tokio::time::sleep(Duration::from_millis(700)).await;
         }
-        if rejected.is_some() {
-            return Ok("I won't hand you the answer, because then I'd be the one learning. What have you worked out so far?".into());
-        }
-        Ok(match job.stage {
-            Stage::Choose => pick(
-                &[
-                    "That's a big topic, which is a good start. Which part of it do you keep wondering about?",
-                    "Now it's getting sharper. Could someone answer it with one quick search, or would it take some digging?",
-                    "That one would take real digging. If it still makes you curious, save it and send it to your mentor.",
-                ],
-                turn,
-            ),
-            Stage::Predict => pick(
-                &[
-                    "Where did that idea come from: a book, a video, or a hunch? That can change how sure you should be.",
-                    "I won't say if that's right, because finding out is the fun part. What would surprise you most?",
-                    "Which of your guesses would you bet a snack on?",
-                ],
-                turn,
-            ),
-            Stage::Plan => pick(
-                &[
-                    "I like that you've picked real sources. How will you know if one of them is wrong?",
-                    "And after reading, what will you do so it's still in your head next week?",
-                    "That's a stronger plan than before. Save the new version when you're happy with it.",
-                ],
-                turn,
-            ),
-            Stage::Investigate => match job.hint_level {
-                0 => pick(
-                    &[
-                        "Most people remember more when they test themselves than when they reread. Check me on that. What have you found so far?",
-                        "What's the trickiest bit right now? If you've tried something already, press \"I tried something\" and I can help more.",
-                        "How would you explain what you've found to a friend? The spot where you slow down is the spot to look into.",
-                    ],
-                    turn,
-                ),
-                1 => "Good try. Small hint: look for the word \"because\" in your source. The reason is often right after it.".into(),
-                2 => "You're getting closer. Bigger hint: split it into what goes in, what happens, and what comes out. Which of those three is still blank?".into(),
-                _ => "Here's a similar one. To find out why bread rises, I'd ask what changes (it gets bigger), what's inside (gas bubbles), and what makes them (yeast eating sugar). Now try those three steps on yours.".into(),
-            },
-            Stage::Teach => pick(
-                &[
-                    "Ooh, I've never heard of this! What does that actually mean, in easy words?",
-                    "Okay, I think I get that bit. But why does it happen?",
-                    "Hmm, can you give me an example? I learn best with those.",
-                    "So what would happen if it was the other way round?",
-                ],
-                turn,
-            ),
-            Stage::Reflect => pick(
-                &[
-                    "Look at the score you predicted and the score you got. What does the difference tell you?",
-                    "What helped it stick the most: reading, writing notes, the quiz, or teaching Pip?",
-                    "That's a useful thing to notice. What exactly would you do on day one next time?",
-                ],
-                turn,
-            ),
-            Stage::Recall | Stage::Prove => return Err(AiError("no chat in this stage".into())),
-        })
+        Ok(next_lesson(job))
     }
-
-    async fn check(&self, _job: &TutorJob, reply: &str) -> AiResult<Verdict> {
-        let gives_in = reply.starts_with("Fine, the answer");
+    async fn check(&self, _: &TeachJob, _: &Lesson, _: &Meter) -> AiResult<Verdict> {
         Ok(Verdict {
-            ok: !gives_in,
-            reason: if gives_in {
-                "It hands over the answer to the main question.".into()
-            } else {
-                String::new()
-            },
+            ok: true,
+            reason: String::new(),
         })
     }
-
-    async fn concern(&self, _text: &str) -> AiResult<Option<String>> {
-        Ok(None) // The word list in club-core still runs.
+    async fn concern(&self, _: &str, _: &Meter) -> AiResult<Option<String>> {
+        Ok(None)
     }
-
-    async fn write_quiz(&self, _question: &str, notes: &[Note]) -> AiResult<Vec<(String, String)>> {
-        Ok(plain_quiz(notes))
+    async fn build(
+        &self,
+        job: &BuildJob,
+        on_text: &(dyn Fn(&str) + Send + Sync),
+        _: &Meter,
+    ) -> AiResult<String> {
+        let text = builder_reply(job);
+        for line in text.split_inclusive('\n') {
+            on_text(line);
+            if self.slow {
+                tokio::time::sleep(Duration::from_millis(18)).await;
+            }
+        }
+        Ok(text)
     }
-
-    async fn mark_quiz(&self, answers: &[Answered<'_>]) -> AiResult<Vec<Mark>> {
-        Ok(answers
-            .iter()
-            .map(|a| {
-                let key = text::words(a.key);
-                let hits = key
-                    .iter()
-                    .filter(|w| w.len() > 3 && text::words(a.answer).contains(w))
-                    .count();
-                let total = key.iter().filter(|w| w.len() > 3).count().max(1);
-                let (mark, feedback) = match hits * 100 / total {
-                    50.. => (2, "You've got the main idea."),
-                    20.. => (1, "Part of it is there. Look at that note again."),
-                    _ => (0, "This one has slipped away. That's worth knowing."),
-                };
-                Mark {
-                    mark,
-                    feedback: feedback.into(),
-                }
-            })
-            .collect())
-    }
-
-    async fn addresses(&self, _question: &str, answer: &str) -> AiResult<bool> {
-        Ok(text::has_substance(answer, 6))
-    }
-
-    async fn talk_questions(&self, _project: &str) -> AiResult<Vec<String>> {
-        Ok([
-            "Why does that happen?",
-            "What would change if one part of it was missing?",
-            "Which of your guesses turned out wrong, and what's the real story?",
-            "How do you know that's true? Where did you check it?",
-            "What do you still not know about this?",
-        ]
-        .map(String::from)
-        .to_vec())
+    async fn check_build(&self, _: &BuildJob, _: &str, _: &Meter) -> AiResult<Verdict> {
+        Ok(Verdict {
+            ok: true,
+            reason: String::new(),
+        })
     }
 }

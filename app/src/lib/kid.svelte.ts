@@ -38,15 +38,11 @@ class KidStore {
       return true
     } catch (e) {
       this.error = (e as Error).message
-      if (e instanceof ApiError && e.code === 423) await this.refresh()
+      if (e instanceof ApiError && [409, 423].includes(e.code)) await this.refresh()
       return false
     } finally {
       this.busy = ''
     }
-  }
-
-  act(type: string, fields: object = {}) {
-    return this.send('/action', { type, ...fields })
   }
 
   reset() {

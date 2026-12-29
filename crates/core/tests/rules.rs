@@ -1,547 +1,360 @@
-use club_core::{
-    Action, Project, Settings, Stage,
-    hints::max_level,
-    project::{Approval, TalkScore, Verdict},
-    review, safety, text,
-};
+use club_core::{RuleError, course::*, safety};
 
-fn act(p: &mut Project, a: Action) {
-    p.apply(a, &ai()).unwrap();
-}
-fn ai() -> Vec<(i64, String)> {
-    vec![(
-        7,
-        "Sharks have skeletons made of cartilage, not bone, which keeps them light.".into(),
-    )]
-}
-const NOTES: [&str; 5] = [
-    "Great whites can smell tiny amounts of blood in water",
-    "Shark teeth fall out and grow back all their life",
-    "Some sharks lay eggs while others have live babies",
-    "Hammerhead eyes sit far apart so they see wide",
-    "Whale sharks eat plankton even though they are huge",
-];
-
-/// Drives a project to the start of `to`, the honest way.
-fn reach(to: Stage) -> Project {
-    let s = Settings::default();
-    let mut p = Project::new(1);
-    while p.stage < to {
-        fill(&mut p, &s);
-        p.advance(&s).unwrap();
-    }
-    p
-}
-
-fn fill(p: &mut Project, s: &Settings) {
-    match p.stage {
-        Stage::Choose => {
-            act(
-                p,
-                Action::SetQuestion {
-                    text: "How do sharks find their food?".into(),
-                },
-            );
-            act(p, Action::SubmitQuestion);
-            p.decide_question(true, String::new()).unwrap();
-        }
-        Stage::Predict => {
-            for t in [
-                "sharks have many teeth",
-                "they live in oceans",
-                "some are really big",
-            ] {
-                act(
-                    p,
-                    Action::AddKnow {
-                        text: t.into(),
-                        confidence: 4,
-                    },
-                );
-            }
-            for t in ["they smell blood far away", "maybe their eyes glow"] {
-                act(
-                    p,
-                    Action::AddGuess {
-                        text: t.into(),
-                        confidence: 2,
-                    },
-                );
-            }
-        }
-        Stage::Plan => {
-            let sources = vec![
-                "Library shark book".to_string(),
-                "Aquarium website".to_string(),
-            ];
-            act(
-                p,
-                Action::SavePlan {
-                    sources: sources.clone(),
-                    method: "Read both and take some notes".into(),
-                },
-            );
-            act(
-                p,
-                Action::SavePlan {
-                    sources,
-                    method: "Read both, take notes, then compare what they say".into(),
-                },
-            );
-            act(p, Action::SubmitPlan);
-            p.decide_plan(true, String::new()).unwrap();
-        }
-        Stage::Investigate => {
-            for t in NOTES {
-                act(
-                    p,
-                    Action::AddNote {
-                        text: t.into(),
-                        source: "Library shark book".into(),
-                        gap: None,
-                    },
-                );
-            }
-            act(
-                p,
-                Action::CheckClaim {
-                    message_id: 7,
-                    claim: "Sharks have no bones".into(),
-                    checked_in: "Library shark book".into(),
-                    verdict: Verdict::True,
-                },
-            );
-        }
-        Stage::Recall => quiz(p, s, 2),
-        Stage::Teach => {
-            p.teach(
-                &"sharks use smell and tiny electric senses to find prey ".repeat(5),
-                false,
-            )
-            .unwrap();
-            for q in ["What is prey?", "How do they smell water?", "Can they see?"] {
-                p.student_asks(q);
-                p.teach("Prey is the animal that gets hunted and eaten", true)
-                    .unwrap();
-            }
-        }
-        Stage::Prove => p
-            .score_talk(TalkScore {
-                accuracy: 3,
-                depth: 3,
-                answering: 2,
-                knows_limits: 4,
-                comment: String::new(),
-            })
-            .unwrap(),
-        Stage::Reflect => act(
-            p,
-            Action::SaveReflection {
-                what_worked: "Making up quiz questions for myself helped".into(),
-                what_was_hard: "Finding sources that I could understand".into(),
-                next_time: "I will start testing myself much earlier".into(),
-            },
-        ),
+fn brief() -> Brief {
+    Brief {
+        idea: "a knight and wizard game".into(),
+        must_do: String::new(),
+        amazing: String::new(),
+        enjoys: String::new(),
+        age: 11,
+        experience: Experience::None,
     }
 }
-
-fn quiz(p: &mut Project, s: &Settings, mark: u8) {
-    p.start_quiz(
-        80,
-        (0..4).map(|i| (format!("Q{i}"), "key".into())).collect(),
-    )
-    .unwrap();
-    p.answer_quiz(vec!["an answer".into(); 4]).unwrap();
-    for id in p
-        .quizzes
-        .last()
-        .unwrap()
-        .items
-        .iter()
-        .map(|i| i.id)
-        .collect::<Vec<_>>()
-    {
-        p.mark(id, mark, String::new(), false, s).unwrap();
+fn step(id: u32, concept: &str) -> PlanStep {
+    PlanStep {
+        id,
+        piece: format!("the {concept} piece"),
+        concept: concept.into(),
+        why: "because".into(),
     }
 }
-
-#[test]
-fn an_honest_run_finishes() {
-    let s = Settings::default();
-    let mut p = reach(Stage::Reflect);
-    fill(&mut p, &s);
-    p.advance(&s).unwrap();
-    assert!(p.finished);
-    assert!(p.advance(&s).is_err());
-}
-
-#[test]
-fn every_stage_refuses_to_advance_empty() {
-    for stage in Stage::ALL {
-        let mut p = reach(stage);
-        assert!(
-            p.advance(&Settings::default()).is_err(),
-            "{stage:?} let an empty stage through"
-        );
-        assert_eq!(p.stage, stage);
+fn block(kind: BlockKind) -> Block {
+    Block {
+        kind,
+        text: "Some words here".into(),
+        options: vec![],
+        lines: vec![],
     }
 }
-
-#[test]
-fn every_single_need_is_required() {
-    // With each stage filled in, the checklist is all done; before, none of it is.
-    for stage in Stage::ALL {
-        let s = Settings::default();
-        let mut p = reach(stage);
-        assert!(p.needs(&s).iter().any(|n| !n.done));
-        fill(&mut p, &s);
-        assert!(
-            p.needs(&s).iter().all(|n| n.done),
-            "{stage:?}: {:?}",
-            p.needs(&s)
-        );
+fn option(text: &str, pair: &str, correct: bool) -> Choice {
+    Choice {
+        text: text.into(),
+        pair: pair.into(),
+        correct,
+        reply: String::new(),
     }
 }
-
-/// A kid mashing every button, thousands of times, never gets past a stage that
-/// needs a mentor, and never moves more than one stage at once.
-#[test]
-fn random_kid_actions_never_skip_a_gate() {
-    let s = Settings::default();
-    let mut seed = 42u64;
-    let mut rnd = |n: u64| {
-        seed = seed
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (seed >> 33) % n
-    };
-    for start in [Stage::Choose, Stage::Plan, Stage::Prove] {
-        let mut p = reach(start);
-        for _ in 0..20_000 {
-            let before = p.stage;
-            let t = NOTES[rnd(5) as usize].to_string();
-            let _ = match rnd(14) {
-                0 => p.apply(Action::SetQuestion { text: t }, &ai()),
-                1 => p.apply(Action::SubmitQuestion, &ai()),
-                2 => p.apply(
-                    Action::AddKnow {
-                        text: t,
-                        confidence: 3,
-                    },
-                    &ai(),
-                ),
-                3 => p.apply(
-                    Action::AddGuess {
-                        text: t,
-                        confidence: 3,
-                    },
-                    &ai(),
-                ),
-                4 => p.apply(
-                    Action::SavePlan {
-                        sources: vec![t.clone(), "x".into()],
-                        method: t,
-                    },
-                    &ai(),
-                ),
-                5 => p.apply(Action::SubmitPlan, &ai()),
-                6 => p.apply(
-                    Action::AddNote {
-                        text: t,
-                        source: "s".into(),
-                        gap: None,
-                    },
-                    &ai(),
-                ),
-                7 => p.apply(Action::NewProblem, &ai()),
-                8 => p.attempt(&t).map(|_| ()),
-                9 => p.start_quiz(100, vec![(t, "k".into())]),
-                10 => p.answer_quiz(vec![t]),
-                11 => p.teach(&t, true),
-                12 => p.apply(
-                    Action::SaveReflection {
-                        what_worked: t.clone(),
-                        what_was_hard: t.clone(),
-                        next_time: t,
-                    },
-                    &ai(),
-                ),
-                _ => p.advance(&s),
-            };
-            assert_eq!(p.stage, before);
-        }
-        assert_eq!(p.stage, start);
-        assert!(!p.finished);
+fn choose(right: usize) -> Block {
+    Block {
+        options: ["a", "b", "c"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| option(t, "", i == right))
+            .collect(),
+        ..block(BlockKind::Choose)
     }
 }
-
-#[test]
-fn work_only_counts_in_its_own_stage() {
-    let mut p = Project::new(1);
-    let note = Action::AddNote {
-        text: NOTES[0].into(),
-        source: "book".into(),
-        gap: None,
-    };
-    assert!(p.apply(note, &[]).is_err());
-    assert!(p.start_quiz(50, vec![("q".into(), "k".into())]).is_err());
-    assert!(p.attempt("I tried reading the whole page twice").is_err());
-}
-
-#[test]
-fn predictions_are_locked_after_the_stage() {
-    let mut p = reach(Stage::Investigate);
-    assert!(p.apply(Action::RemoveGuess { index: 0 }, &[]).is_err());
-    assert_eq!(p.guesses.len(), 2);
-}
-
-#[test]
-fn changing_an_approved_question_needs_approval_again() {
-    let mut p = Project::new(1);
-    fill(&mut p, &Settings::default());
-    act(
-        &mut p,
-        Action::SetQuestion {
-            text: "How do whales sing to each other?".into(),
-        },
-    );
-    assert_eq!(p.question_approval, Approval::NotAsked);
-    assert!(p.advance(&Settings::default()).is_err());
-}
-
-#[test]
-fn mentor_can_only_approve_what_was_sent_and_must_explain_a_no() {
-    let mut p = Project::new(1);
-    assert!(p.decide_question(true, String::new()).is_err());
-    act(
-        &mut p,
-        Action::SetQuestion {
-            text: "How do sharks find food?".into(),
-        },
-    );
-    act(&mut p, Action::SubmitQuestion);
-    assert!(p.decide_question(false, " ".into()).is_err());
-    p.decide_question(false, "Which sharks?".into()).unwrap();
-    assert!(p.advance(&Settings::default()).is_err());
-}
-
-#[test]
-fn pasted_notes_do_not_count_until_reworded() {
-    let s = Settings::default();
-    let mut p = reach(Stage::Investigate);
-    act(
-        &mut p,
-        Action::AddNote {
-            text: "Sharks have skeletons made of cartilage, not bone".into(),
-            source: "the AI".into(),
-            gap: None,
-        },
-    );
-    assert!(p.notes[0].copied);
-    let id = p.notes[0].id;
-    act(
-        &mut p,
-        Action::EditNote {
-            id,
-            text: "A shark's frame is bendy stuff like in my ears".into(),
-        },
-    );
-    assert!(!p.notes[0].copied);
-    assert!(!p.needs(&s)[0].done);
-}
-
-#[test]
-fn a_claim_check_must_point_at_something_the_ai_said() {
-    let mut p = reach(Stage::Investigate);
-    let check = |id| Action::CheckClaim {
-        message_id: id,
-        claim: "Sharks have no bones".into(),
-        checked_in: "Book".into(),
-        verdict: Verdict::True,
-    };
-    assert!(p.apply(check(99), &ai()).is_err());
-    assert!(p.apply(check(7), &ai()).is_ok());
-    assert!(p.apply(check(7), &ai()).is_err());
-}
-
-#[test]
-fn hints_need_a_new_attempt_each_time_and_fade_between_projects() {
-    let mut p = reach(Stage::Investigate);
-    assert!(p.attempt("dunno").is_err());
-    assert_eq!(p.attempt("I looked in the book under senses").unwrap(), 1);
-    assert!(
-        p.attempt("I looked in the book under senses again")
-            .is_err()
-    );
-    assert_eq!(p.attempt("Then I searched for how noses work").unwrap(), 2);
-    assert_eq!(
-        p.attempt("My guess is water carries smells to them")
-            .unwrap(),
-        3
-    );
-    assert_eq!(
-        p.attempt("Maybe currents matter because blood drifts along")
-            .unwrap(),
-        3
-    );
-    act(&mut p, Action::NewProblem);
-    assert_eq!(p.ladder.level, 0);
-    assert!(max_level(1) > max_level(2) && max_level(2) > max_level(3));
-}
-
-#[test]
-fn a_failed_quiz_leads_to_the_gaps_and_back() {
-    let s = Settings::default();
-    let mut p = reach(Stage::Recall);
-    quiz(&mut p, &s, 1);
-    assert_eq!(p.stage, Stage::Investigate);
-    assert_eq!(p.gaps().len(), 4);
-    assert!(p.advance(&s).is_err());
-    let gaps: Vec<u32> = p.gaps().iter().map(|g| g.id).collect();
-    let fixes = [
-        "Sharks sense electricity with jelly filled pores",
-        "Baby sharks swim off alone right after birth",
-        "Rough skin helps them slip quietly through water",
-        "Older sharks travel across whole oceans each year",
-    ];
-    for (g, t) in gaps.into_iter().zip(fixes) {
-        act(
-            &mut p,
-            Action::AddNote {
-                text: t.into(),
-                source: "Book two".into(),
-                gap: Some(g),
-            },
-        );
+fn lesson(on: u32) -> Lesson {
+    Lesson {
+        blocks: vec![block(BlockKind::Say)],
+        title: String::new(),
+        plan: vec![],
+        working_on: on,
+        understood: false,
+        evidence: String::new(),
+        build: String::new(),
+        remember: vec![],
+        forget: vec![],
+        notes_used: vec![],
     }
-    p.advance(&s).unwrap();
-    assert!(
-        p.advance(&s).is_err(),
-        "the old failed score must not count"
-    );
-    quiz(&mut p, &s, 2);
-    p.advance(&s).unwrap();
-    assert_eq!(p.stage, Stage::Teach);
 }
-
-#[test]
-fn mentor_marks_beat_ai_marks_and_can_rescue_a_quiz() {
-    let s = Settings::default();
-    let mut p = reach(Stage::Recall);
-    quiz(&mut p, &s, 1);
-    let ids: Vec<u32> = p.quizzes[0].items.iter().map(|i| i.id).collect();
-    for id in &ids {
-        p.mark(*id, 2, "Good".into(), true, &s).unwrap();
-    }
-    p.mark(ids[0], 0, "AI again".into(), false, &s).unwrap();
-    assert_eq!(p.quizzes[0].percent(), Some(100));
-    p.advance(&s).unwrap();
-    p.advance(&s).unwrap();
-    assert_eq!(p.stage, Stage::Teach);
-}
-
-#[test]
-fn quiz_answers_cannot_be_blank_or_changed() {
-    let mut p = reach(Stage::Recall);
-    p.start_quiz(50, vec![("Q".into(), "k".into())]).unwrap();
-    assert!(p.answer_quiz(vec!["  ".into()]).is_err());
-    assert!(p.answer_quiz(vec![]).is_err());
-    p.answer_quiz(vec!["I don't remember".into()]).unwrap();
-    assert!(p.answer_quiz(vec!["better answer".into()]).is_err());
-    assert!(
-        p.can_start_quiz().is_err(),
-        "no new quiz while the last is unmarked"
-    );
-}
-
-#[test]
-fn a_weak_talk_does_not_pass() {
-    let s = Settings::default();
-    let mut p = reach(Stage::Prove);
-    p.score_talk(TalkScore {
-        accuracy: 4,
-        depth: 1,
-        answering: 4,
-        knows_limits: 4,
-        comment: String::new(),
+/// Three steps, working on the first.
+fn course() -> Course {
+    let mut c = Course::new(brief());
+    c.apply(&Lesson {
+        plan: vec![step(1, "if"), step(2, "variables"), step(3, "loops")],
+        ..lesson(1)
     })
     .unwrap();
-    assert!(p.advance(&s).is_err());
+    c
+}
+fn build(on: u32) -> Lesson {
+    Lesson {
+        understood: true,
+        evidence: "said why".into(),
+        build: "make it".into(),
+        ..lesson(on)
+    }
+}
+/// `apply` on a copy, the way the server does it.
+fn attempt(c: &Course, l: &Lesson) -> Result<Build, RuleError> {
+    c.clone().apply(l)
+}
+fn ids(c: &Course) -> Vec<u32> {
+    c.steps.iter().map(|s| s.id).collect()
 }
 
 #[test]
-fn sending_back_means_proving_it_again() {
-    let s = Settings::default();
-    let mut p = reach(Stage::Prove);
-    p.send_back(Stage::Recall).unwrap();
-    assert!(p.advance(&s).is_err());
-    quiz(&mut p, &s, 2);
-    p.advance(&s).unwrap();
-    assert!(p.advance(&s).is_err(), "teaching has to be redone");
-    assert!(p.send_back(Stage::Prove).is_err());
+fn no_build_before_an_answer_and_understanding() {
+    let mut c = course();
+    assert!(attempt(&c, &build(1)).unwrap_err().0.contains("answered"));
+    let asks_nicely = Lesson {
+        build: "please".into(),
+        ..lesson(1)
+    };
+    assert!(attempt(&c, &asks_nicely).unwrap_err().0.contains("locked"));
+    // A decision isn't evidence.
+    c.answered(1, &choose(9), None);
+    assert!(attempt(&c, &build(1)).is_err());
+    c.answered(1, &choose(0), Some(true));
+    assert!(attempt(&c, &asks_nicely).is_err());
+    assert_eq!(c.apply(&build(1)), Ok(Build::Reward(1)));
+    assert_eq!(c.step(1).unwrap().evidence, "said why");
 }
 
 #[test]
-fn review_gaps_grow_and_reset() {
-    assert_eq!(review::next(0, true), (1, 3));
-    assert_eq!(review::next(4, true), (4, 30));
-    assert_eq!(review::next(3, false), (0, 1));
+fn an_answer_about_one_idea_does_not_unlock_another() {
+    let mut c = course();
+    c.answered(1, &choose(0), Some(true));
+    assert!(attempt(&c, &build(2)).is_err());
 }
 
 #[test]
-fn safety_words_match_whole_phrases() {
+fn built_pieces_can_change_while_the_next_stays_locked() {
+    let mut c = course();
+    c.answered(1, &choose(0), Some(true));
+    c.apply(&build(1)).unwrap();
+    c.built(1, 7);
+    assert_eq!(c.version, Some(7));
+    let change = |on| Lesson {
+        build: "more red".into(),
+        ..lesson(on)
+    };
+    assert_eq!(attempt(&c, &change(1)), Ok(Build::Change(1)));
+    assert!(attempt(&c, &change(2)).is_err());
+}
+
+#[test]
+fn one_build_at_a_time_and_a_failed_one_can_be_tried_again() {
+    let mut c = course();
+    c.answered(1, &choose(0), Some(true));
+    c.apply(&build(1)).unwrap();
+    assert!(attempt(&c, &build(1)).unwrap_err().0.contains("finished"));
+    c.build_failed();
+    assert_eq!(c.step(1).unwrap().state, StepState::Understood);
+    assert_eq!(attempt(&c, &build(1)), Ok(Build::Reward(1)));
+}
+
+#[test]
+fn replanning_keeps_what_was_earned() {
+    let mut c = course();
+    c.answered(1, &choose(0), Some(true));
+    c.apply(&build(1)).unwrap();
+    // The plan changes while the piece is still being built.
+    c.apply(&Lesson {
+        plan: vec![step(3, "loops"), step(2, "variables")],
+        ..lesson(3)
+    })
+    .unwrap();
+    assert_eq!(ids(&c), [1, 3, 2]);
+    c.built(1, 1);
+    assert_eq!(c.step(1).unwrap().state, StepState::Built);
+
+    c.answered(3, &choose(0), Some(false));
+    c.apply(&Lesson {
+        plan: vec![step(3, "LOOPS "), step(2, "lists"), step(4, "events")],
+        ..lesson(3)
+    })
+    .unwrap();
+    assert_eq!(ids(&c), [1, 3, 2, 4]);
+    assert_eq!(c.step(3).unwrap().answers, 1, "same idea keeps progress");
+    c.answered(2, &choose(0), Some(true));
+    c.apply(&Lesson {
+        plan: vec![step(2, "maps")],
+        ..lesson(2)
+    })
+    .unwrap();
+    assert_eq!(c.step(2).unwrap().answers, 0, "a new idea starts again");
+    assert_eq!(ids(&c), [1, 2]);
+}
+
+#[test]
+fn finishing_out_of_order_does_not_change_what_a_number_means() {
+    let mut c = course();
+    c.apply(&lesson(2)).unwrap();
+    c.answered(2, &choose(0), Some(true));
+    c.apply(&build(2)).unwrap();
+    c.built(2, 1);
+    c.apply(&lesson(1)).unwrap();
+    assert_eq!(c.now().unwrap().concept, "if");
+}
+
+#[test]
+fn bad_plans_are_refused() {
+    let c = course();
+    for plan in [
+        vec![step(0, "x")],
+        vec![step(5, "x"), step(5, "y")],
+        vec![step(5, " ")],
+        (1..40).map(|i| step(i, "x")).collect(),
+    ] {
+        assert!(attempt(&c, &Lesson { plan, ..lesson(5) }).is_err());
+    }
+    assert!(attempt(&c, &lesson(99)).is_err());
+    assert!(
+        attempt(&Course::new(brief()), &lesson(1)).is_err(),
+        "no plan"
+    );
+}
+
+#[test]
+fn badly_formed_blocks_are_refused() {
+    let c = course();
+    let say = || block(BlockKind::Say);
+    let twins = Block {
+        options: vec![option("a", "", true), option("a ", "", false)],
+        ..block(BlockKind::Choose)
+    };
+    let mut two_right = choose(0);
+    two_right.options[1].correct = true;
+    let same_pairs = Block {
+        options: vec![option("a", "x", false), option("b", "x", false)],
+        ..block(BlockKind::Match)
+    };
+    let bad: Vec<Vec<Block>> = vec![
+        vec![],
+        vec![choose(0), choose(1)],
+        vec![choose(0), say()],
+        vec![twins],
+        vec![two_right],
+        vec![same_pairs],
+        vec![block(BlockKind::Choose)],
+        vec![block(BlockKind::Code)],
+        vec![block(BlockKind::Demo), block(BlockKind::Demo)],
+        vec![Block {
+            text: "word ".repeat(131),
+            ..say()
+        }],
+        vec![say(); 9],
+    ];
+    for blocks in bad {
+        let l = Lesson {
+            blocks,
+            ..lesson(1)
+        };
+        assert!(attempt(&c, &l).is_err(), "{:?}", l.blocks);
+    }
+    let good = Lesson {
+        blocks: vec![say(), choose(0)],
+        ..lesson(1)
+    };
+    assert!(attempt(&c, &good).is_ok());
+}
+
+#[test]
+fn marking_is_right_for_every_shuffle() {
+    for seed in 0..500 {
+        let q = choose(1);
+        let shown = q.shown_order(seed);
+        for (place, real) in shown.iter().enumerate() {
+            let a = q.answer(seed, &[place], "").unwrap();
+            assert_eq!(a.correct, Some(*real == 1));
+            assert_eq!(a.right, ["b"]);
+        }
+        for kind in [BlockKind::Order, BlockKind::Match] {
+            for n in 2..=7 {
+                let q = Block {
+                    options: (0..n)
+                        .map(|i| option(&format!("o{i}"), &format!("p{i}"), false))
+                        .collect(),
+                    ..block(kind)
+                };
+                let shown = q.shown_order(seed);
+                assert!(!shown.is_sorted(), "never already solved");
+                let solve: Vec<usize> = (0..n)
+                    .map(|i| shown.iter().position(|s| *s == i).unwrap())
+                    .collect();
+                assert_eq!(q.answer(seed, &solve, "").unwrap().correct, Some(true));
+                let as_shown: Vec<usize> = (0..n).collect();
+                assert_eq!(q.answer(seed, &as_shown, "").unwrap().correct, Some(false));
+            }
+        }
+    }
+}
+
+#[test]
+fn unfinished_answers_are_refused() {
+    let q = choose(0);
+    for picks in [&[][..], &[0, 1], &[9]] {
+        assert!(q.answer(1, picks, "").is_err());
+    }
+    let order = Block {
+        kind: BlockKind::Order,
+        ..choose(9)
+    };
+    assert!(order.answer(1, &[0, 0, 1], "").is_err());
+    assert!(block(BlockKind::Write).answer(1, &[], "  ").is_err());
+    let a = block(BlockKind::Write).answer(1, &[], " hi ").unwrap();
+    assert_eq!((a.given, a.correct), (vec!["hi".to_string()], None));
+}
+
+#[test]
+fn three_wrong_answers_means_stuck() {
+    let mut c = course();
+    for _ in 0..3 {
+        assert!(!c.stuck());
+        c.answered(1, &choose(0), Some(false));
+    }
+    assert!(c.stuck());
+    c.apply(&lesson(2)).unwrap();
+    assert!(!c.stuck());
+}
+
+#[test]
+fn memory_is_kept_corrected_and_bounded() {
+    let mut c = course();
+    let more = |n: usize| {
+        (0..n)
+            .map(|i| NewMemory {
+                kind: MemoryKind::Enjoys,
+                text: format!("thing {i}"),
+            })
+            .collect()
+    };
+    c.apply(&Lesson {
+        remember: more(2),
+        ..lesson(1)
+    })
+    .unwrap();
+    let first = c.memory[0].id;
+    c.apply(&Lesson {
+        forget: vec![first],
+        remember: more(60),
+        ..lesson(1)
+    })
+    .unwrap();
+    assert_eq!(c.memory.len(), 40);
+    assert!(c.memory.iter().all(|m| m.id != first));
+}
+
+#[test]
+fn the_form_is_checked() {
+    assert!(brief().check().is_ok());
+    for bad in [
+        Brief {
+            idea: "game".into(),
+            ..brief()
+        },
+        Brief { age: 3, ..brief() },
+        Brief {
+            amazing: "x".repeat(1600),
+            ..brief()
+        },
+    ] {
+        assert!(bad.check().is_err());
+    }
+}
+
+#[test]
+fn the_word_list_catches_worries_and_ignores_games() {
     for t in [
-        "I want to die",
-        "my uncle HITS me!",
-        "I don’t want to be alive",
-        "he told me not to tell anyone",
+        "I want to hurt myself",
+        "my uncle hits me",
+        "he wants to meet me",
     ] {
         assert!(safety::screen(t).is_some(), "{t}");
     }
-    for t in [
-        "asteroids hit mercury",
-        "how do volcanoes die down",
-        "the shark beats meteors",
-    ] {
+    for t in ["the wizard dies and you lose", "beat meteors with a sword"] {
         assert!(safety::screen(t).is_none(), "{t}");
     }
-}
-
-#[test]
-fn text_checks() {
-    assert!(!text::has_substance("a a a a a a", 5));
-    assert!(
-        text::copied_share(
-            "totally different words written here",
-            "sharks have no bones at all"
-        ) < 0.1
-    );
-}
-
-#[test]
-fn settings_reject_values_that_break_gates() {
-    assert!(Settings::default().validate().is_ok());
-    assert!(
-        Settings {
-            min_notes: 0,
-            ..Default::default()
-        }
-        .validate()
-        .is_err()
-    );
-    assert!(
-        Settings {
-            quiz_questions: 6,
-            ..Default::default()
-        }
-        .validate()
-        .is_err()
-    );
-}
-
-#[test]
-fn projects_survive_storage() {
-    let p = reach(Stage::Prove);
-    let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
-    assert_eq!(p, back);
 }

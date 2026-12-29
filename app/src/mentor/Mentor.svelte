@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api, listen, logOut } from '../lib/api.svelte'
-  import { STAGES, stageAt, when } from '../lib/stages'
-  import type { OverviewRow, Waiting } from '../lib/types'
+  import type { OverviewRow } from '../lib/types'
+  import { when } from '../lib/when'
   import KidDetail from './KidDetail.svelte'
   import Settings from './Settings.svelte'
 
@@ -10,12 +10,10 @@
   let error = $state('')
   let open = $state<number | null>(null)
   let settings = $state(false)
-  /** Goes up on every change, so an open kid refreshes too. */
+  /** Goes up on every change, so whatever is open refreshes too. */
   let version = $state(0)
   let nickname = $state('')
   let made = $state<{ nickname: string; code: string } | null>(null)
-
-  const NEEDS: Record<Waiting, string> = { question: 'Question to approve', plan: 'Plan to approve', quiz: 'Quiz to mark', talk: 'Ready for their talk' }
 
   async function refresh() {
     try {
@@ -30,10 +28,9 @@
     return listen(() => void refresh())
   })
 
-  // Concerns first, then anything waiting for a mentor.
-  let sorted = $derived(
-    [...(rows ?? [])].sort((a, b) => b.open_flags - a.open_flags || (b.project?.waiting.length ?? 0) - (a.project?.waiting.length ?? 0) || a.kid.nickname.localeCompare(b.kid.nickname)),
-  )
+  // Concerns first, then anyone stuck.
+  const weight = (r: OverviewRow) => (r.open_flags ? 2 : r.project?.stuck ? 1 : 0)
+  let sorted = $derived([...(rows ?? [])].sort((a, b) => weight(b) - weight(a) || a.kid.nickname.localeCompare(b.kid.nickname)))
 
   async function add(e: SubmitEvent) {
     e.preventDefault()
@@ -53,7 +50,7 @@
   <strong>Learning Club mentor</strong>
   <nav>
     <button class="small" aria-current={!settings ? 'page' : undefined} onclick={() => { settings = false; open = null }}>Kids</button>
-    <button class="small" aria-current={settings ? 'page' : undefined} onclick={() => (settings = true)}>Settings</button>
+    <button class="small" aria-current={settings ? 'page' : undefined} onclick={() => (settings = true)}>Everyone</button>
     <button class="small" onclick={() => logOut()}>Log out</button>
   </nav>
 </header>
@@ -61,7 +58,7 @@
 <main class="stack">
   {#if error}<div class="alarm row between" role="alert"><span>{error}</span><button class="small" onclick={() => (error = '')}>OK</button></div>{/if}
   {#if settings}
-    <Settings />
+    <Settings {version} />
   {:else if open !== null}
     {#key open}<KidDetail id={open} {version} onclose={() => (open = null)} />{/key}
   {:else}
@@ -74,23 +71,21 @@
             <span class="who"><strong>{k.nickname}</strong><span class="small soft">{k.last_seen ? `Seen ${when(k.last_seen)}` : 'Not logged in yet'}</span></span>
             <span class="what">
               {#if p}
-                <span class="bar" aria-hidden="true">{#each STAGES as s, i (s.id)}<i class={{ on: p.finished || i < stageAt(p.stage), now: !p.finished && i === stageAt(p.stage) }}></i>{/each}</span>
-                <span>{p.finished ? 'Finished' : STAGES[stageAt(p.stage)].name}, project {p.number}</span>
-                <span class="small soft q">{p.question || 'No question yet'}</span>
+                <span class="bar" aria-hidden="true">{#each p.steps as st, i (i)}<i class={st}></i>{/each}</span>
+                <span class="q"><strong>{p.title}</strong></span>
+                <span class="small soft q">{p.finished ? 'Finished' : p.concept ? `Learning: ${p.concept}` : 'Making a plan'}</span>
               {:else}<span class="soft">Hasn't started a project</span>{/if}
             </span>
             <span class="tags">
               {#if open_flags}<span class="tag bad">Talk to them now</span>{:else if k.paused}<span class="tag wait">Paused</span>{/if}
-              {#each p?.waiting ?? [] as w (w)}<span class="tag wait">{NEEDS[w]}</span>{/each}
-              {#if p && !p.finished && p.failed_quizzes > 1}<span class="tag">{p.failed_quizzes} quizzes below the pass mark</span>{/if}
-              {#if p && !p.finished && p.tries > 2}<span class="tag">Stuck: {p.tries} tries at one thing</span>{/if}
+              {#if p?.stuck}<span class="tag wait">Stuck</span>{/if}
             </span>
           </button>
         </li>
       {/each}
     </ul>
     <form class="card row" onsubmit={add}>
-      <label class="grow">Add a kid <input bind:value={nickname} maxlength="20" placeholder="Nickname, not a full name" required /></label>
+      <label class="grow">Add a kid <input autocorrect="off" bind:value={nickname} maxlength="20" placeholder="Nickname, not a full name" required /></label>
       <button class="go">Add</button>
     </form>
     {#if made}
@@ -114,8 +109,8 @@
   .tags { display: flex; flex-wrap: wrap; gap: 0.3rem; justify-content: flex-end; }
   .bar { display: flex; gap: 3px; margin-bottom: 0.3rem; }
   .bar i { flex: 1; max-width: 3rem; height: 8px; border-radius: 4px; background: var(--line); }
-  .bar .on { background: var(--leaf); }
-  .bar .now { background: var(--sun); }
+  .bar .built { background: var(--leaf); }
+  .bar .learning, .bar .understood { background: var(--sun); }
   .grow { flex: 1 1 14rem; }
   form.row { align-items: flex-end; }
   .code { font-size: 1.4rem; letter-spacing: 0.1em; }

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knight or Wizard</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: grid; grid-template-rows: auto 1fr auto; font-family: ui-rounded, system-ui, sans-serif; background: #1b1740; color: #fff; overflow: hidden; touch-action: manipulation; }
+  header { display: flex; justify-content: space-between; padding: .7rem 1rem; font-weight: 700; }
+  main { position: relative; min-height: 0; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #pick { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 1.2rem; text-align: center; background: #1b1740; }
+  #pick h1 { margin: 0; font-size: 1.7rem; }
+  .cards { display: flex; gap: 1rem; }
+  button { font: inherit; font-weight: 700; color: inherit; border: 0; border-radius: 16px; background: #3a3280; padding: .8rem 1.1rem; min-width: 56px; min-height: 52px; cursor: pointer; }
+  button:active { transform: scale(.95); }
+  .cards button { width: 132px; height: 160px; font-size: 1.1rem; }
+  .cards span { display: block; font-size: 4rem; }
+  footer { display: flex; gap: .6rem; justify-content: center; padding: .8rem; }
+  #act { background: #e0563b; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header><span id="name">Choose your hero</span><span id="info"></span></header>
+<main>
+  <canvas id="field"></canvas>
+  <div id="pick">
+    <h1>Who will you be?</h1>
+    <div class="cards">
+      <button data-hero="knight"><span>🛡️</span>Knight</button>
+      <button data-hero="wizard"><span>🧙</span>Wizard</button>
+    </div>
+  </div>
+</main>
+<footer>
+  <button id="left" aria-label="Left">◀</button>
+  <button id="act">Go!</button>
+  <button id="right" aria-label="Right">▶</button>
+</footer>
+<script>
+// ---- Things you can change ----
+const LEVEL = 1            // how much of the game is built so far
+const GLOW = "#ffc53d"     // the colour of your hero's glow
+const POWER = "fireball"   // what the wizard casts
+const START_MAGIC = 5      // spells the wizard starts with
+const MONSTERS = 6         // monsters in each wave
+
+const field = document.getElementById("field")
+const pen = field.getContext("2d")
+let hero = ""
+let heroPicture = ""
+let heroX = 0.2
+let magicLeft = START_MAGIC
+let monsters = []
+let shots = []
+let score = 0
+
+function chooseHero(choice) {
+  hero = choice
+  // Which hero should the game show?
+  if (hero === "knight") {
+    heroPicture = "🛡️"
+  } else {
+    heroPicture = "🧙"
+  }
+  document.getElementById("pick").hidden = true
+  document.getElementById("name").textContent = hero === "knight" ? "Brave Knight" : "Wise Wizard"
+  if (LEVEL >= 3) makeMonsters()
+  showInfo()
+}
+
+function useAbility() {
+  if (hero === "") return
+  if (LEVEL < 2) { jump = 1; return }
+  // A spell costs one magic. No magic left, no spell.
+  if (hero === "wizard") {
+    if (magicLeft > 0) {
+      magicLeft = magicLeft - 1
+      shots.push({ x: heroX, picture: POWER === "ice" ? "❄️" : "🔥" })
+    } else {
+      wobble = 1
+    }
+  } else {
+    shots.push({ x: heroX, picture: "🗡️" })
+  }
+  showInfo()
+}
+
+function makeMonsters() {
+  monsters = []
+  // The same few lines make every monster.
+  for (let number = 0; number < MONSTERS; number++) {
+    monsters.push({ x: 0.6 + number * 0.12, picture: "👾" })
+  }
+}
+
+function showInfo() {
+  const parts = []
+  if (LEVEL >= 2 && hero === "wizard") parts.push("Magic: " + magicLeft)
+  if (LEVEL >= 3) parts.push("Score: " + score)
+  document.getElementById("info").textContent = parts.join("   ")
+}
+
+// ---- Drawing and moving ----
+let jump = 0, wobble = 0, going = 0, before = 0
+function draw(now) {
+  const time = Math.min((now - before) / 1000, 0.05)
+  before = now
+  const w = field.width = field.clientWidth, h = field.height = field.clientHeight
+  const ground = h * 0.78, size = Math.min(90, h * 0.22)
+  const sky = pen.createLinearGradient(0, 0, 0, h)
+  sky.addColorStop(0, "#2c2570"); sky.addColorStop(1, "#d9719b")
+  pen.fillStyle = sky; pen.fillRect(0, 0, w, h)
+  pen.fillStyle = "#3d2a5c"
+  for (let tower = 0; tower < w; tower += 120) pen.fillRect(tower, ground - 60 - (tower % 7) * 12, 70, h)
+  pen.fillStyle = "#2f7d5b"; pen.fillRect(0, ground, w, h)
+  pen.textAlign = "center"; pen.textBaseline = "bottom"
+
+  heroX = Math.max(0.06, Math.min(0.94, heroX + going * time * 0.45))
+  jump = Math.max(0, jump - time * 1.6); wobble = Math.max(0, wobble - time * 2)
+  const hop = Math.sin(jump * Math.PI) * h * 0.25
+  if (hero !== "") {
+    const x = heroX * w + Math.sin(wobble * 30) * wobble * 10
+    pen.fillStyle = GLOW; pen.globalAlpha = 0.45
+    pen.beginPath(); pen.arc(x, ground - size / 2 - hop, size * 0.75, 0, 7); pen.fill()
+    pen.globalAlpha = 1; pen.fillStyle = "#000"
+    pen.font = size + "px serif"; pen.fillText(heroPicture, x, ground - hop)
+  }
+  pen.font = size * 0.5 + "px serif"
+  for (const shot of shots) {
+    shot.x += time * 0.9
+    pen.fillText(shot.picture, shot.x * w, ground - size * 0.3)
+  }
+  pen.font = size * 0.7 + "px serif"
+  for (const monster of monsters) {
+    monster.x -= time * 0.04
+    if (monster.x < -0.1) monster.x = 1.1
+    pen.fillText(monster.picture, monster.x * w, ground + Math.sin(now / 200 + monster.x * 9) * 4)
+    for (const shot of shots) {
+      if (Math.abs(shot.x - monster.x) < 0.04) { shot.x = 9; monster.hit = true; score = score + 1; showInfo() }
+    }
+  }
+  monsters = monsters.filter((monster) => !monster.hit)
+  shots = shots.filter((shot) => shot.x < 1.2)
+  if (LEVEL >= 3 && hero !== "" && monsters.length === 0) { magicLeft = START_MAGIC; makeMonsters(); showInfo() }
+  requestAnimationFrame(draw)
+}
+requestAnimationFrame(draw)
+
+for (const button of document.querySelectorAll("[data-hero]")) button.onclick = () => chooseHero(button.dataset.hero)
+document.getElementById("act").onclick = useAbility
+if (LEVEL >= 2) document.getElementById("act").textContent = "Attack!"
+for (const [id, way] of [["left", -1], ["right", 1]]) {
+  const button = document.getElementById(id)
+  button.onpointerdown = () => { going = way }
+  button.onpointerup = button.onpointerleave = () => { going = 0 }
+}
+addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft") going = -1
+  if (e.key === "ArrowRight") going = 1
+  if (e.key === " ") { e.preventDefault(); useAbility() }
+})
+addEventListener("keyup", (e) => { if (e.key.startsWith("Arrow")) going = 0 })
+</script>
+</body>
+</html>

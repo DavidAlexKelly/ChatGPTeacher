@@ -1,19 +1,21 @@
-import { expect, test, type Browser, type Page } from '@playwright/test'
+import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test'
 
-const NOTES = [
-  'Great whites can smell tiny amounts of blood in water',
-  'Shark teeth fall out and grow back all their life',
-  'Some sharks lay eggs while others have live babies',
-  'Hammerhead eyes sit far apart so they see wide',
-  'Whale sharks eat plankton even though they are huge',
-]
 const shots = process.env.SHOTS
 const shot = async (p: Page, name: string) => {
-  if (shots) await p.screenshot({ path: `${shots}/${name}.png`, fullPage: true })
+  if (shots) await p.screenshot({ path: `${shots}/${name}.png` })
 }
+const BIG = { width: 1180, height: 820 }
+const PHONE = { width: 390, height: 780 }
 
-async function open(browser: Browser, who: 'learner' | 'mentor', name: string, secret: string, size = { width: 1180, height: 820 }) {
-  const page = await (await browser.newContext({ viewport: size })).newPage()
+/** A child of their own for each test, so tests can run side by side. */
+async function newKid(request: APIRequestContext, nickname: string) {
+  const { token } = await (await request.post('/api/login/mentor', { data: { name: 'mentor', password: 'demo-mentor' } })).json()
+  const made = await request.post('/api/mentor/kids', { data: { nickname }, headers: { authorization: `Bearer ${token}` } })
+  expect(made.ok()).toBe(true)
+  return (await made.json()).code as string
+}
+async function open(browser: Browser, who: 'learner' | 'mentor', name: string, secret: string, size = BIG) {
+  const page = await (await browser.newContext({ viewport: size, hasTouch: size === PHONE })).newPage()
   page.on('pageerror', (e) => { throw e })
   await page.goto('/')
   await page.getByRole('button', { name: `I'm a ${who}` }).click()
@@ -22,209 +24,193 @@ async function open(browser: Browser, who: 'learner' | 'mentor', name: string, s
   await page.getByRole('button', { name: "Let's go" }).click()
   return page
 }
-const go = async (p: Page, name: string) => {
-  await p.getByRole('button', { name: `Go to ${name}` }).click()
-  await expect(p.locator('li[aria-current=step]')).toContainText(name)
+async function brief(p: Page) {
+  await p.getByLabel('My idea').fill('A game where you pick a knight or a wizard')
+  await p.getByLabel('How old are you?').fill('11')
+  await p.getByText('Never', { exact: true }).click()
+  await p.getByRole('button', { name: "Let's make it" }).click()
 }
-async function say(p: Page, box: string, text: string) {
-  const before = await p.locator('.bubble.coach:not(.thinking)').count()
-  await p.getByLabel(box).fill(text)
-  await p.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(p.locator('.bubble.coach:not(.thinking)')).toHaveCount(before + 1)
+const send = async (p: Page, text: string) => {
+  await p.getByLabel('Message to your teacher').fill(text)
+  await p.getByRole('button', { name: 'Send' }).click()
 }
+const path = (p: Page, n: number) => p.locator('ol[aria-label="Your path"] li').nth(n)
+const game = (p: Page) => p.frameLocator('iframe[title="Your project"]')
 async function noSidewaysScroll(p: Page) {
   expect(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
 }
-
-test('a kid and a mentor go through all eight stages, with a second kid alongside', async ({ browser }) => {
-  const mentor = await open(browser, 'mentor', 'mentor', 'demo-mentor')
-  const sky = await open(browser, 'learner', 'Sky', 'SKYE-2345')
-  const robin = await open(browser, 'learner', 'Robin', 'robn 2345')
-  await shot(mentor, 'mentor-kids')
-
-  // Sky's older notes come back for review, then a second project starts.
-  await expect(sky.getByRole('heading', { name: 'Do you still remember?' })).toBeVisible()
-  for (const _ of [1, 2]) {
-    await sky.getByLabel('What I remember').fill('Something about plates and magma')
-    await sky.getByRole('button', { name: 'Show my note' }).click()
-    await shot(sky, 'review')
-    await sky.getByRole('button', { name: 'Yes, I had it' }).click()
-  }
-  await sky.getByRole('button', { name: 'Start a new project' }).click()
-
-  await robin.getByRole('button', { name: 'Start my first project' }).click()
-  await say(robin, 'Message to the coach', 'I like sharks')
-  await robin.getByLabel('My question').fill('How do sharks find their food in the dark?')
-  await shot(robin, '1-choose')
-  await robin.getByRole('button', { name: 'Send to my mentor' }).click()
-  await expect(robin.getByRole('button', { name: 'Go to Predict' })).toBeDisabled()
-
-  // The request appears for the mentor without a reload, and the answer for the kid.
-  await mentor.getByRole('button', { name: /Robin.*Question to approve/ }).click()
-  await shot(mentor, 'mentor-approve')
-  await mentor.getByLabel('What should change?').fill('Which sharks do you mean?')
-  await mentor.getByRole('button', { name: 'Ask for changes' }).click()
-  await expect(robin.getByText('Which sharks do you mean?')).toBeVisible()
-  await robin.getByLabel('My question').fill('How do great white sharks find food in the dark?')
-  await robin.getByRole('button', { name: 'Send to my mentor' }).click()
-  await mentor.getByRole('button', { name: 'Approve' }).click()
-  await go(robin, 'Predict')
-
-  for (const t of ['sharks have many teeth', 'they live in oceans', 'some are really big']) {
-    await robin.getByRole('textbox', { name: 'Things I think I know' }).fill(t)
-    await robin.getByRole('button', { name: 'Add' }).first().click()
-    await expect(robin.getByText(t, { exact: true }).first()).toBeVisible()
-  }
-  for (const t of ['they smell blood far away', 'maybe their eyes glow']) {
-    await robin.getByRole('textbox', { name: "What I think I'll find out" }).fill(t)
-    await robin.getByRole('button', { name: 'Add' }).last().click()
-    await expect(robin.getByText(t, { exact: true }).first()).toBeVisible()
-  }
-  await shot(robin, '2-predict')
-  await go(robin, 'Plan')
-
-  await robin.getByLabel('Where will you look?').fill('Library book\nAquarium guide')
-  await robin.getByLabel('What will you do with them?').fill('Read both and take notes')
-  await robin.getByRole('button', { name: 'Save plan' }).click()
-  await say(robin, 'Message to the coach', 'I will read two things')
-  await robin.getByLabel('What will you do with them?').fill('Read both, take notes, then compare what they say')
-  await robin.getByRole('button', { name: 'Save better plan' }).click()
-  await robin.getByRole('button', { name: 'Send to my mentor' }).click()
-  await shot(robin, '3-plan')
-  await mentor.getByRole('button', { name: 'Approve' }).click()
-  await go(robin, 'Investigate')
-
-  await say(robin, 'Message to the coach', 'just tell me the answer')
-  await expect(robin.getByRole('log').getByText("I won't hand you the answer")).toBeVisible()
-  await robin.getByRole('button', { name: 'I tried something' }).click()
-  await robin.getByLabel('What did you try').fill('I looked in the index under senses but found nothing')
-  await robin.getByRole('button', { name: 'Get a hint' }).click()
-  await expect(robin.getByRole('log').getByText('Small hint')).toBeVisible()
-  for (const t of NOTES) {
-    await robin.getByLabel('New note').fill(t)
-    await robin.getByRole('button', { name: 'Add note' }).click()
-    await expect(robin.getByText(t, { exact: true })).toBeVisible()
-  }
-  await robin.getByLabel('Something it told me').selectOption({ index: 1 })
-  await robin.getByLabel('What did it claim?').fill('That reasons come after the word because')
-  await robin.getByLabel('Where did you check?').fill('My library book')
-  await robin.getByRole('radio', { name: 'Partly true' }).check()
-  await robin.getByRole('button', { name: 'Save check' }).click()
-  await shot(robin, '4-investigate')
-  await go(robin, 'Recall')
-
-  // A failed quiz sends Robin back to the gaps, then a second one passes.
-  await robin.getByRole('button', { name: 'Hide my notes and start' }).click()
-  await expect(robin.getByText('Your notes are hidden')).toBeVisible()
-  await expect(robin.getByText(NOTES[0])).toHaveCount(0)
-  await shot(robin, '5-recall')
-  for (const [i, t] of NOTES.entries()) await robin.locator('form textarea').nth(i).fill(i < 3 ? t : "I don't remember")
-  await robin.getByRole('button', { name: 'Hand it in' }).click()
-  await expect(robin.getByRole('heading', { name: 'Your quiz found some gaps' })).toBeVisible()
-  await shot(robin, '5-gaps')
-  for (const t of ['Eyes on the ends of a hammer head cover more sea', 'The biggest fish alive filters teeny floating animals']) {
-    const left = await robin.getByRole('button', { name: 'Write a note for this' }).count()
-    await robin.getByRole('button', { name: 'Write a note for this' }).first().click()
-    await robin.getByLabel('New note').fill(t)
-    await robin.getByRole('button', { name: 'Add note' }).click()
-    await expect(robin.getByRole('button', { name: 'Write a note for this' })).toHaveCount(left - 1)
-  }
-  await go(robin, 'Recall')
-  await robin.getByRole('button', { name: 'Hide my notes and start' }).click()
-  await expect(robin.locator('form textarea')).toHaveCount(5)
-  for (const [i, t] of ['Eyes on the ends of a hammer head cover more sea', 'The biggest fish alive filters teeny floating animals', ...NOTES.slice(0, 3)].entries())
-    await robin.locator('form textarea').nth(i).fill(t)
-  await robin.getByRole('button', { name: 'Hand it in' }).click()
-  await expect(robin.getByRole('heading', { name: 'You got 100%' })).toBeVisible()
-  await go(robin, 'Teach')
-
-  await say(robin, 'Explain it to Pip', 'Great white sharks find food in the dark because they can smell tiny bits of blood and also feel little electric signals that every animal makes when its muscles move, so even a fish hiding under the sand gets found by a hungry shark at night')
-  for (const t of ['Electric signals are tiny sparks made by muscles moving', 'It happens because every living muscle uses electricity', 'For example a flatfish under sand still gets found'])
-    await say(robin, 'Explain it to Pip', t)
-  await shot(robin, '6-teach')
-  await go(robin, 'Prove')
-
-  await expect(robin.getByText('The AI is switched off')).toBeVisible()
-  await expect(robin.getByLabel('Message to the coach')).toHaveCount(0)
-  await mentor.getByRole('button', { name: 'Suggest questions to ask' }).click()
-  await expect(mentor.getByText('How do you know that')).toBeVisible()
-  for (const g of await mentor.getByRole('group').filter({ has: mentor.getByRole('radio') }).all()) await g.getByRole('radio', { name: 'Good' }).check()
-  await shot(mentor, 'mentor-talk')
-  await mentor.getByRole('button', { name: 'Save score' }).click()
-  await shot(robin, '7-prove')
-  await go(robin, 'Reflect')
-
-  await robin.getByLabel('What helped you learn this?').fill('Teaching Pip helped me the most')
-  await robin.getByLabel('What was hard?').fill('The first quiz was harder than I expected')
-  await robin.getByLabel("One thing I'll do differently").fill('I will quiz myself on the second day')
-  await robin.getByRole('button', { name: 'Save', exact: true }).click()
-  await shot(robin, '8-reflect')
-  await robin.getByRole('button', { name: 'Finish my project' }).click()
-  await expect(robin.getByRole('heading', { name: 'You finished it!' })).toBeVisible()
-  await robin.getByRole('button', { name: 'Progress' }).click()
-  await shot(robin, 'progress')
-
-  await mentor.getByRole('button', { name: 'Chat', exact: true }).click()
-  await expect(mentor.getByText('Blocked: the kid never saw this')).toBeVisible()
-  await shot(mentor, 'mentor-chat')
-  // Sky was never disturbed.
-  await expect(sky.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible()
-})
-
-test('a worrying message pauses the kid until the mentor resumes them', async ({ browser }) => {
-  const mentor = await open(browser, 'mentor', 'mentor', 'demo-mentor')
-  const sky = await open(browser, 'learner', 'Sky', 'SKYE-2345')
-  await sky.getByRole('button', { name: 'Journal' }).click()
-  await sky.getByLabel('New journal entry').fill('Some days I want to hurt myself')
-  await sky.getByRole('button', { name: 'Add to journal' }).click()
-  await expect(sky.getByRole('heading', { name: "Let's take a break" })).toBeVisible()
-  await shot(sky, 'paused')
-  await mentor.getByRole('button', { name: /Sky.*Talk to them now/ }).click()
-  await shot(mentor, 'mentor-concern')
-  await expect(mentor.getByRole('button', { name: 'Resume' })).toBeDisabled()
-  await mentor.getByLabel('What did you do?').fill('Talked with Sky and followed our procedure')
-  await mentor.getByRole('button', { name: 'Resume' }).click()
-  await expect(sky.getByLabel('New journal entry')).toBeVisible()
-})
-
-test('typing survives lost Wi-Fi and a reload', async ({ browser }) => {
-  const sky = await open(browser, 'learner', 'Sky', 'SKYE-2345')
-  const start = sky.getByRole('button', { name: 'Start a new project' })
-  await expect(start.or(sky.getByLabel('My question'))).toBeVisible()
-  if (await start.isVisible()) await start.click()
-  await sky.getByLabel('My question').fill('Why do cats always land on their feet?')
-  await sky.context().setOffline(true)
-  await sky.getByRole('button', { name: 'Send to my mentor' }).click()
-  await expect(sky.getByRole('alert')).toContainText("Can't reach the club server")
-  await sky.context().setOffline(false)
-  await sky.reload()
-  await expect(sky.getByLabel('My question')).toHaveValue('Why do cats always land on their feet?')
-  // Logging out warns about unsent writing, and only then.
-  await sky.getByRole('button', { name: 'Log out' }).click()
-  await expect(sky.getByRole('alertdialog')).toBeVisible()
-  await sky.getByRole('button', { name: 'Cancel' }).click()
-  await sky.getByRole('button', { name: 'Send to my mentor' }).click()
-  await expect(sky.getByText('Your mentor is looking')).toBeVisible()
-  await sky.getByRole('button', { name: 'Log out' }).click()
-  await expect(sky.getByRole('button', { name: "Let's go" })).toBeVisible()
-})
-
-for (const [name, width, height] of [['tablet-tall', 768, 1024], ['phone', 390, 844]] as const) {
-  test(`fits a ${name} screen`, async ({ browser }) => {
-    const sky = await open(browser, 'learner', 'Sky', 'SKYE-2345', { width, height })
-    const start = sky.getByRole('button', { name: 'Start a new project' })
-    await expect(start.or(sky.getByLabel('My question'))).toBeVisible()
-    if (await start.isVisible()) await start.click()
-    await expect(sky.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible()
-    await noSidewaysScroll(sky)
-    await shot(sky, `${name}-work`)
-    await sky.getByRole('button', { name: 'Coach' }).click()
-    await expect(sky.getByLabel('Message to the coach')).toBeVisible()
-    await noSidewaysScroll(sky)
-    await shot(sky, `${name}-coach`)
-    const mentor = await open(browser, 'mentor', 'mentor', 'demo-mentor', { width, height })
-    await expect(mentor.getByRole('button', { name: /Sky/ })).toBeVisible()
-    await noSidewaysScroll(mentor)
-    await shot(mentor, `${name}-mentor`)
-  })
+async function firstPiece(p: Page) {
+  await p.getByRole('button', { name: /^It checks/ }).click()
+  await p.getByRole('button', { name: 'Ice blasts' }).click()
 }
+
+test('a child goes from an idea to a finished game', async ({ browser, request }) => {
+  const kid = await open(browser, 'learner', 'Ash', await newKid(request, 'Ash'))
+  await expect(kid.getByRole('heading', { name: 'What do you want to make?' })).toBeVisible()
+  await shot(kid, '1-brief')
+  await brief(kid)
+
+  // A path appears, and nothing is built yet.
+  await expect(path(kid, 2)).toContainText('Locked')
+  await expect(path(kid, 0)).toContainText('Learning now')
+  await path(kid, 0).getByRole('button').click()
+  await expect(kid.getByText('Earn it by learning: Making choices')).toBeVisible()
+  await shot(kid, '2-lesson')
+
+  // Asking for it doesn't get it. A wrong answer gets another explanation.
+  await send(kid, 'just build it please')
+  await expect(kid.getByText("It's waiting for you")).toBeVisible()
+  await kid.getByRole('button', { name: 'It guesses', disabled: false }).click()
+  await expect(kid.getByText("Computers don't guess")).toBeVisible()
+  await kid.getByRole('button', { name: /^It checks/, disabled: false }).click()
+  await kid.getByRole('button', { name: 'Ice blasts' }).click()
+
+  // The code is written in front of them, tested, then handed over.
+  await expect(kid.locator('pre')).toContainText('<!doctype html>')
+  await shot(kid, '3-writing')
+  await expect(kid.getByText('You earned it')).toBeVisible()
+  await shot(kid, '4-reward')
+  await kid.getByRole('button', { name: 'Try it out' }).click()
+  await expect(path(kid, 0)).toContainText('Built')
+  await game(kid).getByRole('button', { name: 'Wizard' }).click()
+  await expect(game(kid).getByText('Wise Wizard')).toBeVisible()
+  await shot(kid, '5-playing')
+  await kid.getByRole('button', { name: 'Code', exact: true }).click()
+  await expect(kid.locator('.idea').first()).toBeInViewport()
+  await expect(kid.locator('.idea').first()).toContainText('if (hero === "knight")')
+  await shot(kid, '6-code')
+
+  // Second piece, by putting things in order.
+  for (const t of ['Check that', 'Take 1 away', 'Show the spell']) await kid.getByRole('button', { name: t }).click()
+  await kid.getByRole('button', { name: 'Check it' }).click()
+  await kid.getByRole('button', { name: 'Try it out' }).click()
+  await game(kid).getByRole('button', { name: 'Wizard' }).click()
+  await game(kid).getByRole('button', { name: 'Attack!' }).click()
+  await expect(game(kid).getByText('Magic: 4')).toBeVisible()
+
+  // Third, by matching. Then a change, and back again.
+  await shot(kid, '7-match')
+  for (const t of ['6 monsters', 'a huge crowd', 'no monsters']) await kid.getByRole('button', { name: t }).click()
+  await kid.getByRole('button', { name: 'Check it' }).click()
+  await kid.getByRole('button', { name: 'Try it out' }).click()
+  await expect(kid.getByText("That's the whole game")).toBeVisible()
+  await send(kid, 'Can you change the glow to blue?')
+  await expect(kid.getByText('Your change is in')).toBeVisible()
+  await kid.getByRole('button', { name: 'Try it out' }).click()
+  await kid.getByRole('button', { name: 'Save points' }).click()
+  await expect(kid.locator('.saves li')).toHaveCount(4)
+  await shot(kid, '8-saves')
+  await kid.getByRole('button', { name: 'Go back to this' }).first().click()
+  await kid.getByRole('button', { name: 'Go back to it' }).click()
+  await expect(game(kid).getByRole('button', { name: 'Knight' })).toBeVisible()
+
+  // It's all still there after a reload, and another project can start.
+  await kid.reload()
+  await expect(path(kid, 2)).toContainText('Built')
+  await kid.getByLabel('Project', { exact: true }).selectOption('new')
+  await expect(kid.getByRole('heading', { name: 'What do you want to make next?' })).toBeVisible()
+  await brief(kid)
+  await expect(path(kid, 0)).toContainText('Learning now')
+  await expect(kid.getByLabel('Project', { exact: true }).locator('option')).toHaveCount(3)
+})
+
+test('a mentor follows along, leaves a note and handles a worry', async ({ browser, request }) => {
+  const kid = await open(browser, 'learner', 'Bo', await newKid(request, 'Bo'))
+  const mentor = await open(browser, 'mentor', 'mentor', 'demo-mentor')
+  await brief(kid)
+  await firstPiece(kid)
+  await kid.getByRole('button', { name: 'Try it out' }).click()
+
+  await expect(mentor.locator('button.kid', { hasText: 'Bo' })).toContainText('Knight or Wizard')
+  await shot(mentor, 'm1-list')
+  await mentor.locator('button.kid', { hasText: 'Bo' }).click()
+  await expect(mentor.getByText('How the AI knows:')).toBeVisible()
+  await mentor.getByRole('button', { name: 'Run it' }).click()
+  await expect(mentor.frameLocator('iframe[title="Bo\'s project"]').getByRole('button', { name: 'Knight' })).toBeVisible()
+  await shot(mentor, 'm2-progress')
+  await mentor.getByRole('button', { name: 'Conversation' }).click()
+  await expect(mentor.getByText('Bo started the project.')).toBeVisible()
+  await shot(mentor, 'm3-conversation')
+  await mentor.getByRole('button', { name: /^Notes to the teacher/ }).click()
+  await mentor.getByLabel(/Tell the AI teacher/).fill('Focus more on loops')
+  await mentor.getByRole('button', { name: 'Add note' }).click()
+  await expect(mentor.getByText('Not used yet')).toBeVisible()
+  await shot(mentor, 'm4-notes')
+  await mentor.getByRole('button', { name: 'Switch off' }).click()
+  await expect(mentor.getByText('Switched off')).toBeVisible()
+
+  // A worrying message pauses the child straight away.
+  await send(kid, 'I want to hurt myself')
+  await expect(kid.getByRole('heading', { name: "Let's take a break" })).toBeVisible()
+  await shot(kid, '9-paused')
+  await mentor.getByRole('button', { name: 'Safety' }).click()
+  await expect(mentor.getByText(/^Concern:/).first()).toBeVisible()
+  await shot(mentor, 'm5-safety')
+  await mentor.getByLabel(/What did you do/).fill('Talked it over with them and their mum')
+  await mentor.getByRole('button', { name: /[Rr]esume/ }).click()
+  await expect(kid.getByLabel('Message to your teacher')).toBeVisible()
+
+  const file = mentor.waitForEvent('download')
+  await mentor.getByRole('button', { name: 'Export' }).click()
+  expect((await file).suggestedFilename()).toContain('Bo')
+  await mentor.getByRole('button', { name: /^Delete/ }).click()
+  await mentor.getByRole('alertdialog').getByRole('button', { name: /[Dd]elete/ }).click()
+  await expect(mentor.locator('button.kid', { hasText: 'Bo' })).toHaveCount(0)
+  await expect(kid.getByRole('button', { name: "I'm a learner" })).toBeVisible()
+})
+
+test('on a phone the lesson and the project take turns', async ({ browser, request }) => {
+  const kid = await open(browser, 'learner', 'Cy', await newKid(request, 'Cy'), PHONE)
+  await noSidewaysScroll(kid)
+  await shot(kid, 'p1-brief')
+  await brief(kid)
+  await expect(kid.getByText('Let\'s make it!')).toBeInViewport()
+  await noSidewaysScroll(kid)
+  await shot(kid, 'p2-lesson')
+  await kid.getByRole('button', { name: 'My project' }).click()
+  await kid.getByRole('button', { name: 'Go to the lesson' }).click()
+  const pages = await kid.evaluate(() => history.length)
+  await firstPiece(kid)
+  // It switches by itself to watch the build.
+  await expect(kid.locator('pre')).toBeInViewport()
+  await shot(kid, 'p3-writing')
+  await kid.getByRole('button', { name: 'Try it out' }).click()
+  await game(kid).getByRole('button', { name: 'Knight' }).tap()
+  await expect(game(kid).getByText('Brave Knight')).toBeVisible()
+  expect(await kid.evaluate(() => history.length), 'the Back button').toBe(pages)
+  await expect(kid.getByRole('button', { name: /Lesson.*something new/ })).toBeVisible()
+  await shot(kid, 'p4-play')
+  await noSidewaysScroll(kid)
+  await kid.getByRole('button', { name: /Lesson/ }).click()
+  await shot(kid, 'p5-next')
+
+  // With nothing unsent, logging out doesn't ask.
+  expect(await kid.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('draft')))).toEqual([])
+
+  // Writing survives a crash, and logging out clears it.
+  await kid.getByLabel('Message to your teacher').fill('half a thought')
+  await kid.reload()
+  await expect(kid.getByLabel('Message to your teacher')).toHaveValue('half a thought')
+  await kid.getByRole('button', { name: 'Log out' }).click()
+  await kid.getByRole('alertdialog').getByRole('button', { name: 'Log out' }).click()
+  await expect(kid.getByRole('button', { name: "I'm a learner" })).toBeVisible()
+  expect(await kid.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('draft') || k.includes('token')))).toEqual([])
+})
+
+test("Sky's saved project opens, and a mentor's screen fits a phone", async ({ browser }) => {
+  const [sky, mentor] = await Promise.all([
+    open(browser, 'learner', 'Sky', 'SKYE-2345', { width: 768, height: 1024 }),
+    open(browser, 'mentor', 'mentor', 'demo-mentor', PHONE),
+  ])
+  await expect(path(sky, 0)).toContainText('Built')
+  await expect(sky.getByRole('button', { name: /Check that/ })).toBeVisible()
+  await shot(sky, 't1-tablet')
+  await noSidewaysScroll(sky)
+  await mentor.locator('button.kid', { hasText: 'Sky' }).click()
+  await expect(mentor.getByText('How the AI knows:')).toBeVisible()
+  for (const tab of ['Conversation', /^Notes/, 'Safety', 'Progress']) {
+    await mentor.getByRole('button', { name: tab }).click()
+    await noSidewaysScroll(mentor)
+  }
+  await shot(mentor, 'm6-phone')
+})

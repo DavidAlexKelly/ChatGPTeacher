@@ -92,31 +92,22 @@ Don't bring these back:
 
 ## 4. Repo map
 
-`main` holds a complete, working **version 1**. It's the wrong product, but a lot of it is worth keeping.
-
-| Path | For version 2 |
+| Path | What it is |
 |---|---|
-| `crates/core/src/safety.rs` | **Keep.** Word list for worrying messages |
-| `crates/core/src/{stage,project,hints,review,settings}.rs` | Remove. Replaced by `course.rs` |
-| `crates/server/src/auth.rs` | **Keep.** Mentor passwords, child codes, sessions, login limits |
-| `crates/server/src/lib.rs` | **Keep.** Routing, login, SSE, CORS. Needs new routes |
-| `crates/server/src/db.rs` | **Keep** children, flags, log. Replace projects, messages, journal, cards, settings |
-| `crates/server/src/pipeline.rs` | Replace. Reuse `Busy`, `BusyGuard`, `ask`, `screen`, `need_active` |
-| `crates/server/src/kid.rs` | Replace |
-| `crates/server/src/mentor.rs` | **Keep** add, code, pause, delete, add mentor. Replace the rest |
-| `crates/server/src/ai/claude.rs` | **Keep** `ready()` and the request helpers. Replace the jobs |
-| `crates/server/src/ai/demo.rs`, `seed.rs` | Rewrite for the new flow |
-| `crates/server/src/main.rs` | **Keep** |
-| `app/src/lib/api.svelte.ts` | **Keep.** Requests, live updates, saved drafts |
-| `app/src/Login.svelte`, `app.css`, `lib/Confirm.svelte`, `lib/kid.svelte.ts` | **Keep.** Needs a new tagline |
-| `app/src/kid/*` | Replace. `Chat.svelte` and `Pip.svelte` have reusable parts |
-| `app/src/mentor/{Mentor,KidDetail,Settings}.svelte` | Rework. Pause, export, delete and alerts can stay |
-| `app/src-tauri` | **Keep.** Small window wrapper with a `save_export` command |
-| `skills/v2/teacher.md` | **The most important file.** The teacher's instructions, approved by the owner. Move to `skills/teacher.md` |
-| `skills/safety.md`, `checker.md` | Keep safety. Rewrite the checker |
-| `app/e2e/*` | Rewrite the steps, keep the setup |
+| `crates/core/src/course.rs` | **The rules.** `Course::apply` accepts a teacher's reply or says what's wrong with it. Decides when a piece may be built, and marks answers |
+| `crates/core/src/safety.rs` | Word list for worrying messages |
+| `crates/server/src/teacher.rs` | A turn from start to finish: safety check, teacher, rules, checker, up to three tries |
+| `crates/server/src/builds.rs` | A build from start to finish: write, check the file, wait for the child's app to test it, up to three tries |
+| `crates/server/src/run.rs`, `run.html` | The sandbox page and its security policy. The script in `run.html` goes in front of every project |
+| `crates/server/src/{kid,mentor}.rs` | What each side can ask for |
+| `crates/server/src/{db,auth}.rs` | Storage and logins |
+| `crates/server/src/ai/` | `claude.rs` talks to the API, `demo.rs` and `demo.html` are the scripted game, `mod.rs` is what both must do |
+| `skills/teacher.md` | **The most important file.** How the AI teaches, approved by the owner. `teacher-format.md` is how its replies work, kept apart so the style can be edited safely |
+| `app/src/lib/sandbox.ts` | Adds time checks to loops, runs projects, and test-runs builds |
+| `app/src/kid/`, `app/src/mentor/` | The screens. `kid/Tester.svelte` runs new builds out of sight |
+| `app/e2e/` | `sandbox.spec.ts` tries hostile and broken projects, `club.spec.ts` the whole flow, `desktop.mjs` the real desktop app |
 
-The branch **`v2-engine`** has unfinished version 2 work. See the roadmap.
+Version 1, the eight-stage study journal, is only in git history.
 
 ## 5. Running and testing
 
@@ -137,8 +128,8 @@ Then open http://127.0.0.1:8787. Demo logins: mentor `mentor` / `demo-mentor`, c
 | Rust tests | `cargo test --workspace` |
 | Rust lint | `cargo clippy --workspace --all-targets -- -D warnings` |
 | App types | `cd app && npm run check` |
-| Browser tests | `cargo build`, `cd app && npm run build && npm run e2e` |
-| Desktop app | `cd app && npm run tauri build`, then `xvfb-run -a node e2e/desktop.mjs` (Linux) |
+| Browser tests | `cargo build`, `cd app && npm run build && npm run e2e`. Set `CHROME` to use a Chromium you have |
+| Desktop app | `cd app && node e2e/desktop.mjs`, after the browser tests' builds. On Linux put `xvfb-run -a` in front |
 
 ## 6. Working rules
 
@@ -154,7 +145,11 @@ Then open http://127.0.0.1:8787. Demo logins: mentor `mentor` / `demo-mentor`, c
 ## 7. Facts that took time to learn
 
 - **`srcdoc` frames inherit the page's security policy**, so inline scripts won't run in them. Serve a separate `/run` page with its own policy.
-- **Tauri tests:** WebKitWebDriver hangs unless `TAURI_AUTOMATION=true` and `TAURI_WEBVIEW_AUTOMATION=true` are set. `e2e/desktop.mjs` does this.
+- **Mac's web view has no test driver.** `e2e/desktop.mjs` builds a copy of the app with a script inside the page that presses the buttons. It works the same on every system.
+- **Code in the sandbox can post to Tauri's message channel on a Mac.** Tauri refuses it, because each message needs a secret only the app's own page has. `desktop.mjs` checks this, so keep it when upgrading Tauri.
+- **Safari ignores security policy addresses without `http://` in a sandboxed page.** Chromium accepts them, so only a real WebKit test shows it.
+- **A frozen frame can freeze the whole app,** because they can share a process. That's why loops get a time check. Code made from strings with `eval` isn't covered.
+- **Import maps need Safari 16.4,** so 3D projects won't work on older iPads.
 - **TypeScript 7** doesn't work with `svelte-check` yet. Stay on 5.9.
 - **Playwright** is pinned to 1.63.0 to match one machine's installed browser. Elsewhere, run `npx playwright install chromium` once.
 - **`Client::from_env()` succeeds without a key.** `Claude::ready()` checks properly at startup.

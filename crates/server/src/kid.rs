@@ -1,340 +1,340 @@
-//! What a kid's device can do. Every reply is the kid's whole current state,
-//! so the screen never has to guess what changed.
+//! What a child's app can see and do. It never gets a right answer before the
+//! child has answered.
 
 use crate::{
     App,
     auth::KidId,
-    db::{self, DAY, now},
+    builds,
+    db::{self, Event, Turn},
     error::{Api, ApiError},
-    pipeline,
+    teacher::{self, check_length, need_active, need_turns_left, screen},
 };
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Path, State},
+    http::StatusCode,
     routing::{get, post},
 };
-use club_core::{Action, Project, Stage, hints, review};
-use rusqlite::{OptionalExtension, params};
+use club_core::course::{Answer, Block, BlockKind, Brief, Course};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub fn routes() -> Router<App> {
     Router::new()
-        .route(
-            "/state",
-            get(|State(app): State<App>, KidId(kid): KidId| async move { state(&app, kid) }),
-        )
-        .route("/project", post(new_project))
-        .route("/action", post(action))
-        .route("/message", post(message))
-        .route("/quiz/start", post(quiz_start))
-        .route("/quiz/submit", post(quiz_submit))
-        .route("/quiz/mark", post(quiz_mark))
-        .route("/advance", post(advance))
-        .route("/journal", post(journal))
-        .route("/review/answer", post(review_answer))
-        .route("/review/mark", post(review_mark))
+        .route("/state", get(state))
+        .route("/build/{id}", get(build))
+        .route("/draft/{id}", get(draft))
+        .route("/course", post(course))
+        .route("/say", post(say))
+        .route("/answer", post(answer))
+        .route("/checked/{id}", post(checked))
+        .route("/restore/{id}", post(restore))
+        .route("/open/{id}", post(open))
+        .route("/retry", post(retry))
 }
 
-/// Everything the kid may see right now. While a quiz is open, that excludes
-/// their notes, journal and old chats, whatever the device asks for.
-pub fn state(app: &App, kid_id: i64) -> Api<Json<Value>> {
-    app.db.tx(|c| {
-        let kid = db::kid(c, kid_id)?;
-        let s = db::settings(c)?;
-        let all = db::projects(c, kid_id)?;
-        let closed_notes = all.last().is_some_and(|(_, p)| p.open_quiz().is_some());
-        let history: Vec<Value> = all
-            .iter()
-            .flat_map(|(_, p)| p.quizzes.iter().map(move |q| (p.number, q)))
-            .filter_map(|(n, q)| q.percent().map(|got| json!({"project": n, "predicted": q.predicted, "got": got})))
-            .collect();
-        let finished: Vec<Value> = all
-            .iter()
-            .filter(|(_, p)| p.finished)
-            .map(|(_, p)| json!({"number": p.number, "question": p.question, "next_time": p.reflection.next_time}))
-            .collect();
-        let project = match all.last() {
-            None => Value::Null,
-            Some((id, p)) => {
-                let messages: Vec<Value> = db::messages(c, *id)?
-                    .into_iter()
-                    .filter(|m| !closed_notes && m.stage == p.stage.name() && m.kid_can_see())
-                    .map(|m| {
-                        json!({"id": m.id, "role": m.role, "kind": m.kind, "text": m.text, "checkable": m.from_ai()})
+fn block_view(b: &Block, seed: u64, answer: Option<&Answer>) -> Value {
+    let mut v = json!({"kind": b.kind, "text": b.text});
+    match b.kind {
+        BlockKind::Code => v["lines"] = json!(b.lines),
+        // The text is for the builder.
+        BlockKind::Demo => v["text"] = json!(""),
+        BlockKind::Choose | BlockKind::Order | BlockKind::Match => {
+            let shown = b.shown_order(seed);
+            v["options"] = json!(
+                shown
+                    .iter()
+                    .map(|i| if b.kind == BlockKind::Match {
+                        &b.options[*i].pair
+                    } else {
+                        &b.options[*i].text
                     })
-                    .collect();
-                project_view(p, *id, closed_notes, messages, p.needs(&s))?
+                    .collect::<Vec<_>>()
+            );
+            if b.kind == BlockKind::Match {
+                v["left"] = json!(b.options.iter().map(|o| &o.text).collect::<Vec<_>>());
             }
-        };
-        Ok(Json(json!({
-            "kid": {"nickname": kid.nickname, "paused": kid.paused},
-            "project": project,
-            "journal": if closed_notes { json!([]) } else { json!(db::journal(c, kid_id)?) },
-            "cards": if closed_notes || kid.paused { json!([]) } else { json!(db::due_cards(c, kid_id)?) },
-            "quiz_history": history,
-            "finished": finished,
-            "pass_percent": s.quiz_pass_percent,
-        })))
-    })
-}
-
-fn project_view(
-    p: &Project,
-    id: i64,
-    closed_notes: bool,
-    messages: Vec<Value>,
-    needs: Vec<club_core::Need>,
-) -> Api<Value> {
-    let mut v = serde_json::to_value(p)?;
-    v["id"] = json!(id);
-    v["next_id"].take();
-    for q in v["quizzes"].as_array_mut().into_iter().flatten() {
-        for i in q["items"].as_array_mut().into_iter().flatten() {
-            // The key never leaves the server on a kid's login.
-            if let Some(o) = i.as_object_mut() {
-                o.remove("key");
-            }
+            v["decision"] = json!(b.is_decision());
         }
+        BlockKind::Say | BlockKind::Write => {}
     }
-    if closed_notes {
-        v["notes"] = json!([]);
-        v["claims"] = json!([]);
-        v["teaching"] = json!({"said": [], "pending": null, "answered": []});
+    if b.kind.is_question() {
+        // Not the right answer: the teacher may want to ask again another way.
+        v["answer"] = json!(
+            answer.map(|a| json!({"given": a.given, "correct": a.correct, "reply": a.reply}))
+        );
     }
-    v["notes_hidden"] = json!(closed_notes);
-    v["messages"] = json!(messages);
-    v["ready"] = json!(!p.finished && needs.iter().all(|n| n.done));
-    v["needs"] = json!(needs);
-    v["chat_open"] = json!(!p.finished && p.stage.has_chat());
-    v["hint_level"] = json!(p.ladder.level);
-    v["hint_max"] = json!(hints::max_level(p.number));
-    v["gaps"] = json!(
-        p.gaps()
+    v
+}
+
+fn turn_view(t: &Turn, builds: &[db::Build], last: bool) -> Option<Value> {
+    if !t.kid_can_see() {
+        return None;
+    }
+    let find = |id: i64| builds.iter().find(|b| b.id == id);
+    let mut v = match &t.event {
+        Event::Started => return None,
+        Event::Said { text } => json!({"type": "said", "text": text}),
+        // The answer shows on the question itself.
+        Event::Answered { .. } => return None,
+        Event::BuildReady { build } => {
+            let b = find(*build)?;
+            json!({"type": "ready", "build": b.id, "kind": b.kind, "step": b.step, "summary": b.summary})
+        }
+        Event::BuildFailed { build } => json!({"type": "failed", "build": build}),
+        Event::Lesson {
+            lesson,
+            answer,
+            demo,
+            build,
+            ..
+        } => json!({
+            "type": "lesson",
+            "blocks": lesson.blocks.iter().map(|b| block_view(b, t.id as u64, answer.as_ref())).collect::<Vec<_>>(),
+            "open": last && answer.is_none() && lesson.blocks.last().is_some_and(|b| b.kind.is_question()),
+            "demo": demo.and_then(find).map(|b| json!({"id": b.id, "status": b.status, "summary": b.summary})),
+            "build": build,
+        }),
+        Event::Fallback { text, .. } => json!({"type": "fallback", "text": text, "open": last}),
+    };
+    v["id"] = json!(t.id);
+    Some(v)
+}
+
+fn course_view(c: &rusqlite::Connection, id: i64, p: &Course) -> Api<Value> {
+    let turns = db::turns(c, id)?;
+    let builds = db::builds(c, id)?;
+    let last = turns
+        .iter()
+        .rfind(|t| t.kid_can_see() && t.event.who() == "teacher")
+        .map(|t| t.id);
+    let steps: Vec<_> = p
+        .steps
+        .iter()
+        .map(|s| json!({"id": s.id, "piece": s.piece, "concept": s.concept, "why": s.why, "state": s.state}))
+        .collect();
+    let with = |status: &'static str| builds.iter().filter(move |b| b.status == status);
+    Ok(json!({
+        "id": id,
+        "title": p.title,
+        "idea": p.brief.idea,
+        "steps": steps,
+        "current": p.current,
+        "finished": p.finished(),
+        "version": p.version,
+        "turns": turns.iter().filter_map(|t| turn_view(t, &builds, Some(t.id) == last)).collect::<Vec<_>>(),
+        "thinking": teacher::waiting(&turns),
+        // What's being written or tested for the project itself.
+        "making": builds.iter()
+            .find(|b| b.kind != "demo" && matches!(b.status.as_str(), "writing" | "checking"))
+            .map(|b| json!({"id": b.id, "step": b.step, "kind": b.kind, "status": b.status, "tries": b.tries})),
+        "to_check": with("checking").map(|b| json!({"id": b.id, "tries": b.tries})).collect::<Vec<_>>(),
+        "saves": with("ready").filter(|b| b.kind != "demo")
+            .map(|b| json!({"id": b.id, "step": b.step, "kind": b.kind, "summary": b.summary, "idea": b.idea, "created": b.created}))
+            .collect::<Vec<_>>(),
+    }))
+}
+
+fn view(app: &App, kid: i64) -> Api<Json<Value>> {
+    app.db.tx(|c| {
+        let k = db::kid(c, kid)?;
+        let me = json!({"nickname": k.nickname, "paused": k.paused});
+        if k.paused {
+            return Ok(Json(json!({"kid": me, "course": null, "projects": []})));
+        }
+        let all = db::courses(c, kid)?;
+        let projects: Vec<_> = all
             .iter()
-            .map(|g| json!({"id": g.id, "question": g.question, "feedback": g.feedback}))
-            .collect::<Vec<_>>()
-    );
-    Ok(v)
-}
-
-async fn new_project(State(app): State<App>, KidId(kid): KidId) -> Api<Json<Value>> {
-    app.db.tx(|c| {
-        pipeline::need_active(c, kid)?;
-        let number = match db::latest_project(c, kid)? {
-            Some((_, p)) if !p.finished => {
-                return Err(ApiError::bad("Finish the project you're on first."));
-            }
-            Some((_, p)) => p.number + 1,
-            None => 1,
-        };
-        db::add_project(c, kid, &Project::new(number))
-    })?;
-    app.changed(kid);
-    state(&app, kid)
-}
-
-async fn action(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(a): Json<Action>,
-) -> Api<Json<Value>> {
-    let written = a.free_text();
-    pipeline::screen(&app, kid, &written)?;
-    app.db.tx(|c| {
-        let (id, mut p) = db::need_project(c, kid)?;
-        let ai_said: Vec<(i64, String)> = db::messages(c, id)?
-            .into_iter()
-            .filter(|m| m.from_ai())
-            .map(|m| (m.id, m.text))
+            .map(|(id, p)| {
+                let name = if p.title.is_empty() {
+                    &p.brief.idea
+                } else {
+                    &p.title
+                };
+                json!({"id": id, "title": name, "finished": p.finished()})
+            })
             .collect();
-        p.apply(a, &ai_said)?;
-        db::save_project(c, id, &p)
-    })?;
-    pipeline::screen_later(&app, kid, written);
-    app.changed(kid);
-    state(&app, kid)
-}
-
-/// Runs AI work to the end even if the tablet's Wi-Fi drops halfway.
-async fn finish(work: impl Future<Output = Api<()>> + Send + 'static) -> Api<()> {
-    tokio::spawn(work).await.unwrap_or_else(|e| {
-        tracing::error!("task failed: {e}");
-        Err(ApiError::new(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            "Something went wrong on our side. Try again.",
+        let course = match all.first() {
+            Some((id, p)) => course_view(c, *id, p)?,
+            None => Value::Null,
+        };
+        Ok(Json(
+            json!({"kid": me, "course": course, "projects": projects}),
         ))
     })
+}
+
+async fn state(State(app): State<App>, KidId(kid): KidId) -> Api<Json<Value>> {
+    view(&app, kid)
+}
+
+/// Only what's ready or needs a test run. Never something half made.
+async fn build(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -> Api<Json<Value>> {
+    app.db.tx(|c| {
+        need_active(c, kid)?;
+        let b = db::kids_build(c, kid, id)?;
+        if !matches!(b.status.as_str(), "checking" | "ready") {
+            return Err(ApiError::missing("build"));
+        }
+        Ok(Json(json!({"html": db::build_html(c, id)?})))
+    })
+}
+
+/// The code being written right now, to watch.
+async fn draft(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -> Api<Json<Value>> {
+    app.db.tx(|c| {
+        need_active(c, kid)?;
+        db::kids_build(c, kid, id)
+    })?;
+    let text = app.drafts.text(id).unwrap_or_default();
+    // Skip the notes to the app at the top, and keep it small.
+    let code = ["<app>", "<edit>"]
+        .iter()
+        .find_map(|t| text.find(t).map(|i| &text[i + t.len()..]))
+        .unwrap_or_default();
+    let skip = code.chars().count().saturating_sub(3000);
+    let tail: String = code.chars().skip(skip).collect();
+    Ok(Json(json!({"code": tail, "length": code.len()})))
+}
+
+async fn course(
+    State(app): State<App>,
+    KidId(kid): KidId,
+    Json(brief): Json<Brief>,
+) -> Api<Json<Value>> {
+    brief.check()?;
+    screen(&app, kid, &brief.all_text())?;
+    app.db.tx(|c| {
+        need_turns_left(c, kid)?;
+        let id = db::add_course(c, kid, &Course::new(brief))?;
+        db::add_turn(c, id, &Event::Started, "shown", "")
+    })?;
+    teacher::kick(&app, kid);
+    view(&app, kid)
 }
 
 #[derive(Deserialize)]
 struct Say {
     text: String,
-    #[serde(default)]
-    attempt: bool,
 }
 
-async fn message(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(m): Json<Say>,
-) -> Api<Json<Value>> {
-    finish(pipeline::message(app.clone(), kid, m.text, m.attempt)).await?;
-    state(&app, kid)
-}
-
-#[derive(Deserialize)]
-struct Start {
-    predicted: u8,
-}
-
-async fn quiz_start(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(b): Json<Start>,
-) -> Api<Json<Value>> {
-    finish(pipeline::start_quiz(app.clone(), kid, b.predicted)).await?;
-    state(&app, kid)
-}
-
-#[derive(Deserialize)]
-struct Answers {
-    answers: Vec<String>,
-}
-
-async fn quiz_submit(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(b): Json<Answers>,
-) -> Api<Json<Value>> {
-    for a in &b.answers {
-        pipeline::screen(&app, kid, a)?;
-    }
-    let all = b.answers.join("\n");
-    app.db.tx(|c| {
-        let (id, mut p) = db::need_project(c, kid)?;
-        p.answer_quiz(b.answers)?;
-        db::save_project(c, id, &p)
-    })?;
-    pipeline::screen_later(&app, kid, all);
-    finish(pipeline::mark_quiz(app.clone(), kid)).await?;
-    state(&app, kid)
-}
-
-async fn quiz_mark(State(app): State<App>, KidId(kid): KidId) -> Api<Json<Value>> {
-    finish(pipeline::mark_quiz(app.clone(), kid)).await?;
-    state(&app, kid)
-}
-
-#[derive(Deserialize)]
-struct From {
-    from: Stage,
-}
-
-/// `from` makes a double tap harmless: the second one no longer matches.
-async fn advance(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(b): Json<From>,
-) -> Api<Json<Value>> {
-    app.db.tx(|c| {
-        pipeline::need_active(c, kid)?;
-        let (id, mut p) = db::need_project(c, kid)?;
-        if p.stage == b.from {
-            p.advance(&db::settings(c)?)?;
-            db::save_project(c, id, &p)?;
-        }
-        Ok(())
-    })?;
-    app.changed(kid);
-    state(&app, kid)
-}
-
-#[derive(Deserialize)]
-struct Text {
-    text: String,
-}
-
-async fn journal(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(b): Json<Text>,
-) -> Api<Json<Value>> {
+async fn say(State(app): State<App>, KidId(kid): KidId, Json(b): Json<Say>) -> Api<Json<Value>> {
     let text = b.text.trim().to_string();
     if text.is_empty() {
         return Err(ApiError::bad("Write something first."));
     }
-    pipeline::screen(&app, kid, &text)?;
+    check_length(&text)?;
+    screen(&app, kid, &text)?;
     app.db.tx(|c| {
-        Ok(c.execute(
-            "INSERT INTO journal(kid_id, text, created) VALUES(?1,?2,?3)",
-            params![kid, text, now()],
-        )?)
+        need_turns_left(c, kid)?;
+        let (id, _) = db::need_course(c, kid)?;
+        db::add_turn(c, id, &Event::Said { text }, "shown", "")
     })?;
-    pipeline::screen_later(&app, kid, text);
+    teacher::kick(&app, kid);
+    view(&app, kid)
+}
+
+#[derive(Deserialize)]
+struct GiveAnswer {
+    turn: i64,
+    #[serde(default)]
+    picks: Vec<usize>,
+    #[serde(default)]
+    text: String,
+}
+
+async fn answer(
+    State(app): State<App>,
+    KidId(kid): KidId,
+    Json(b): Json<GiveAnswer>,
+) -> Api<Json<Value>> {
+    check_length(&b.text)?;
+    screen(&app, kid, &b.text)?;
+    app.db.tx(|c| {
+        need_turns_left(c, kid)?;
+        let gone = || ApiError::new(StatusCode::CONFLICT, "That question isn't open any more.");
+        let (id, mut course) = db::need_course(c, kid)?;
+        let mut last = db::turns(c, id)?
+            .into_iter()
+            .rfind(|t| t.kid_can_see() && t.event.who() == "teacher")
+            .filter(|t| t.id == b.turn)
+            .ok_or_else(gone)?;
+        let Event::Lesson { lesson, answer, .. } = &mut last.event else {
+            return Err(gone());
+        };
+        let question = lesson
+            .blocks
+            .last()
+            .filter(|q| q.kind.is_question() && answer.is_none())
+            .ok_or_else(gone)?;
+        let given = question.answer(last.id as u64, &b.picks, &b.text)?;
+        course.answered(lesson.working_on, question, given.correct);
+        let event = Event::Answered {
+            turn: last.id,
+            asked: question.text.clone(),
+            given: given.given.clone(),
+            correct: given.correct,
+            decision: question.is_decision(),
+        };
+        *answer = Some(given);
+        db::save_turn(c, last.id, &last.event)?;
+        db::save_course(c, id, &course)?;
+        db::add_turn(c, id, &event, "shown", "")
+    })?;
+    teacher::kick(&app, kid);
+    view(&app, kid)
+}
+
+#[derive(Deserialize)]
+struct Checked {
+    #[serde(default)]
+    errors: Vec<String>,
+}
+
+async fn checked(
+    State(app): State<App>,
+    KidId(kid): KidId,
+    Path(id): Path<i64>,
+    Json(b): Json<Checked>,
+) -> Api<Json<Value>> {
+    builds::checked(&app, kid, id, b.errors)?;
+    view(&app, kid)
+}
+
+async fn restore(
+    State(app): State<App>,
+    KidId(kid): KidId,
+    Path(id): Path<i64>,
+) -> Api<Json<Value>> {
+    builds::restore(&app, kid, id)?;
+    view(&app, kid)
+}
+
+async fn open(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -> Api<Json<Value>> {
+    app.db.tx(|c| {
+        need_active(c, kid)?;
+        db::touch_course(c, kid, id)
+    })?;
+    teacher::kick(&app, kid);
     app.changed(kid);
-    state(&app, kid)
+    view(&app, kid)
 }
 
-#[derive(Deserialize)]
-struct CardAnswer {
-    card_id: i64,
-    answer: String,
-}
-
-/// The kid has to try before the old note is shown.
-async fn review_answer(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(b): Json<CardAnswer>,
-) -> Api<Json<Value>> {
-    if b.answer.trim().is_empty() {
-        return Err(ApiError::bad("Have a go first, even if you're not sure."));
-    }
-    pipeline::screen(&app, kid, &b.answer)?;
-    let key: String = app.db.tx(|c| {
-        let open = db::latest_project(c, kid)?.is_some_and(|(_, p)| p.open_quiz().is_some());
-        if open {
-            return Err(ApiError::bad("Finish your quiz first."));
-        }
-        c.query_row(
-            "UPDATE cards SET attempt=?3 WHERE id=?1 AND kid_id=?2 AND due<=?4 RETURNING answer",
-            params![b.card_id, kid, b.answer.trim(), now()],
-            |r| r.get(0),
-        )
-        .optional()?
-        .ok_or_else(|| ApiError::missing("card"))
-    })?;
-    Ok(Json(json!({ "key": key })))
-}
-
-#[derive(Deserialize)]
-struct CardMark {
-    card_id: i64,
-    remembered: bool,
-}
-
-async fn review_mark(
-    State(app): State<App>,
-    KidId(kid): KidId,
-    Json(b): Json<CardMark>,
-) -> Api<Json<Value>> {
+/// Swaps a pre-written message for a real reply.
+async fn retry(State(app): State<App>, KidId(kid): KidId) -> Api<Json<Value>> {
     app.db.tx(|c| {
-        pipeline::need_active(c, kid)?;
-        let box_no: u8 = c
-            .query_row(
-                "SELECT box FROM cards WHERE id=?1 AND kid_id=?2 AND attempt IS NOT NULL",
-                params![b.card_id, kid],
-                |r| r.get(0),
-            )
-            .optional()?
-            .ok_or_else(|| ApiError::bad("Try to answer it first."))?;
-        let (box_no, days) = review::next(box_no, b.remembered);
-        c.execute(
-            "UPDATE cards SET box=?2, due=?3, attempt=NULL WHERE id=?1",
-            params![b.card_id, box_no, now() + days * DAY],
-        )?;
-        Ok(())
+        need_active(c, kid)?;
+        need_turns_left(c, kid)?;
+        let (id, _) = db::need_course(c, kid)?;
+        let turns = db::turns(c, id)?;
+        match turns
+            .iter()
+            .rfind(|t| t.kid_can_see() && t.event.who() == "teacher")
+        {
+            Some(t) if t.status == "fallback" => db::turn_status(c, t.id, "retried", ""),
+            _ => Ok(()),
+        }
     })?;
-    state(&app, kid)
+    teacher::kick(&app, kid);
+    view(&app, kid)
 }
