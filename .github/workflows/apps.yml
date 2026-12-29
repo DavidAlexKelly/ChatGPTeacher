@@ -1,0 +1,103 @@
+# Tests everything, then builds the app for each kind of device.
+# Start it by hand from the Actions tab, or by pushing a tag such as v0.2.0.
+name: Apps
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: 'clippy, rustfmt' }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build -p club-server
+      - run: npm ci && npm run check && npm run build
+        working-directory: app
+      - run: npx playwright install --with-deps chromium && npm run e2e
+        working-directory: app
+
+  desktop:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run: { shell: bash, working-directory: app }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev xvfb
+      - run: npm ci && npm run build
+      - run: cargo build -p club-server --manifest-path ../Cargo.toml
+      - name: Drive the app with this system's own web view
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node e2e/desktop.mjs
+      - run: npx tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: learning-club-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            app/src-tauri/target/release/bundle/**/*.dmg
+            app/src-tauri/target/release/bundle/**/*.msi
+            app/src-tauri/target/release/bundle/**/*-setup.exe
+            app/src-tauri/target/release/bundle/**/*.deb
+            app/src-tauri/target/release/bundle/**/*.AppImage
+
+  # A debug build: it installs without a signing key and allows plain http, so
+  # it suits testing on a club tablet and not handing out.
+  android:
+    needs: test
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: app }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, i686-linux-android' }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - run: echo "NDK_HOME=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - run: npm ci && npx tauri android init --ci
+      - run: npx tauri android build --debug --apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: learning-club-android
+          if-no-files-found: error
+          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+
+  # Runs in Apple's simulator only. A real iPad needs an Apple developer account.
+  ipad:
+    needs: test
+    runs-on: macos-latest
+    defaults:
+      run: { working-directory: app }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-apple-ios, aarch64-apple-ios-sim' }
+      - uses: actions/setup-node@v5
+        with: { node-version: 22 }
+      - run: npm ci && npx tauri ios init --ci
+      - run: npx tauri ios build --debug --target aarch64-sim
+      - uses: actions/upload-artifact@v4
+        with:
+          name: learning-club-ipad-simulator
+          if-no-files-found: error
+          path: app/src-tauri/gen/apple/build/**/*.app

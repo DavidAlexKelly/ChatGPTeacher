@@ -65,7 +65,7 @@
   <header>
     <img src="/icon.svg" alt="" width="76" height="76" />
     <h1>Learning Club</h1>
-    <p>Pick anything. Get good at learning it.</p>
+    <p>Dream it up. Learn how it works. Watch it get built.</p>
   </header>
 
   <div class="card stack">
@@ -73,7 +73,7 @@
     {#if changing}
       <form class="stack" onsubmit={saveAddress}>
         <h2>Where is your club?</h2>
-        <label>Club address <input bind:value={address} inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://club.example.org" /></label>
+        <label>Club address <input autocorrect="off" bind:value={address} inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://club.example.org" /></label>
         {#if insecure}<p class="notice small">This address starts with http, so others on the same Wi-Fi could read what's sent. Only use it for testing.</p>{/if}
         {#if error}<p class="alarm" role="alert">{error}</p>{/if}
         <button class="go">Connect</button>
@@ -89,12 +89,12 @@
         </div>
       {/if}
       <form class="stack" onsubmit={submit}>
-        {#if setup}<label>Setup code <input bind:value={setupCode} autocapitalize="characters" autocomplete="off" required /></label>{/if}
-        <label>{!setup && who === 'kid' ? 'Nickname' : 'Name'} <input bind:value={name} autocomplete="username" autocapitalize="words" spellcheck="false" required /></label>
+        {#if setup}<label>Setup code <input autocorrect="off" bind:value={setupCode} autocapitalize="characters" autocomplete="off" required /></label>{/if}
+        <label>{!setup && who === 'kid' ? 'Nickname' : 'Name'} <input autocorrect="off" bind:value={name} autocomplete="username" autocapitalize="words" spellcheck="false" required /></label>
         {#if !setup && who === 'kid'}
-          <label>Code from your mentor <input class="code" bind:value={secret} autocapitalize="characters" autocomplete="off" spellcheck="false" required /></label>
+          <label>Code from your mentor <input autocorrect="off" class="code" bind:value={secret} autocapitalize="characters" autocomplete="off" spellcheck="false" required /></label>
         {:else}
-          <label>Password <input type="password" bind:value={secret} autocomplete={setup ? 'new-password' : 'current-password'} required /></label>
+          <label>Password <input autocorrect="off" type="password" bind:value={secret} autocomplete={setup ? 'new-password' : 'current-password'} required /></label>
         {/if}
         {#if error}<p class="alarm" role="alert">{error}</p>{/if}
         <button class="go" disabled={busy}>{busy ? 'One moment…' : setup ? 'Create mentor' : "Let's go"}</button>

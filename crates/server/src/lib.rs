@@ -1,11 +1,13 @@
 pub mod ai;
 pub mod auth;
+pub mod builds;
 pub mod db;
 pub mod error;
 pub mod kid;
 pub mod mentor;
-pub mod pipeline;
+pub mod run;
 pub mod seed;
+pub mod teacher;
 
 use ai::{Model, skills::Skills};
 use auth::{Limiter, Who};
@@ -39,7 +41,8 @@ pub struct Inner {
     /// Needed once, to create the first mentor.
     pub setup_code: String,
     limiter: Limiter,
-    busy: pipeline::Busy,
+    busy: teacher::Busy,
+    drafts: builds::Drafts,
     events: broadcast::Sender<i64>,
 }
 
@@ -62,7 +65,8 @@ impl App {
             demo,
             setup_code: auth::new_code(),
             limiter: Limiter::default(),
-            busy: pipeline::Busy::default(),
+            busy: teacher::Busy::default(),
+            drafts: builds::Drafts::default(),
             events: broadcast::channel(256).0,
         }))
     }
@@ -81,9 +85,11 @@ const APP_ORIGINS: [&str; 4] = [
     "http://localhost:5173",
 ];
 
-const CSP: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+/// `frame-src` also limits where a running project can take its own frame.
+const CSP: &str = "default-src 'self'; frame-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
+/// `lib_dir` holds the libraries that children's projects can use.
+pub fn router(app: App, web_dir: Option<PathBuf>, lib_dir: Option<PathBuf>) -> Router {
     let api = Router::new()
         .route("/status", get(status))
         .route("/setup", post(setup))
@@ -114,7 +120,13 @@ pub fn router(app: App, web_dir: Option<PathBuf>) -> Router {
     let set = |name: HeaderName, v: &'static str| {
         SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(v))
     };
+    // These have a policy of their own, so they come after the general one.
+    let mut open = Router::new().route("/run", get(run::page));
+    if let Some(dir) = lib_dir {
+        open = open.nest_service("/lib", run::libraries(&dir));
+    }
     r.layer(set(header::CONTENT_SECURITY_POLICY, CSP))
+        .merge(open)
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::REFERRER_POLICY, "no-referrer"))
         .with_state(app)

@@ -119,7 +119,8 @@ pub struct Block {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct PlanStep {
-    /// The step's number if it's already in the plan, or 0 for a new one.
+    /// The step's number. Keep it for a step that's already in the plan. Give
+    /// a new step a number that no step has had.
     pub id: u32,
     /// The piece that gets built, in words that make them want it.
     pub piece: String,
@@ -153,8 +154,7 @@ pub struct Lesson {
     pub title: String,
     /// Every step not built yet, in order. Empty keeps the plan as it is.
     pub plan: Vec<PlanStep>,
-    /// Position in the plan of the step this reply is about: 1 is the first
-    /// step, counting built ones.
+    /// The number (`id`) of the step this reply is about.
     pub working_on: u32,
     /// True once they've shown they understand that step's idea.
     pub understood: bool,
@@ -208,6 +208,8 @@ pub struct Course {
     pub steps: Vec<Step>,
     /// The step being taught, by id.
     pub current: Option<u32>,
+    /// The step whose piece is being made or changed right now.
+    pub building: Option<u32>,
     pub memory: Vec<Memory>,
     /// The save point on screen.
     pub version: Option<i64>,
@@ -234,6 +236,7 @@ impl Course {
             title: String::new(),
             steps: vec![],
             current: None,
+            building: None,
             memory: vec![],
             version: None,
             next_id: 1,
@@ -269,16 +272,14 @@ impl Course {
         if self.steps.is_empty() {
             return no("There's no plan yet. Send one.");
         }
-        let Some(id) = (l.working_on as usize)
-            .checked_sub(1)
-            .and_then(|i| self.steps.get(i))
-            .map(|s| s.id)
-        else {
+        let id = l.working_on;
+        if self.step(id).is_none() {
+            let ids: Vec<_> = self.steps.iter().map(|s| s.id.to_string()).collect();
             return no(format!(
-                "working_on must be from 1 to {}.",
-                self.steps.len()
+                "working_on must be the number of a step in the plan: {}.",
+                ids.join(", ")
             ));
-        };
+        }
         self.current = Some(id);
         let step = self.step_mut(id).expect("just found it");
         if step.state == StepState::Todo {
@@ -305,6 +306,14 @@ impl Course {
                 ));
             }
         };
+        if build != Build::None {
+            if self.building.is_some() {
+                return no(
+                    "The last build isn't finished yet. Leave build empty and carry on until it is.",
+                );
+            }
+            self.building = Some(id);
+        }
         self.memory.retain(|m| !l.forget.contains(&m.id));
         for m in l.remember.iter().filter(|m| !m.text.trim().is_empty()) {
             let id = self.new_id();
@@ -319,19 +328,24 @@ impl Course {
         Ok(build)
     }
 
-    /// Built steps never move or disappear. Everything after them can.
+    /// Built steps never disappear, and neither does the one being built.
+    /// Everything after them can change.
     fn replan(&mut self, plan: &[PlanStep]) -> Rule {
         if plan.is_empty() {
             return Ok(());
         }
         let (built, mut open): (Vec<Step>, Vec<Step>) = std::mem::take(&mut self.steps)
             .into_iter()
-            .partition(|s| s.state == StepState::Built);
+            .partition(|s| s.state == StepState::Built || self.building == Some(s.id));
         self.steps = built;
+        let kept = self.steps.len();
         for p in plan {
             // Listing a built step again is harmless.
-            if self.steps.iter().any(|s| s.id == p.id) {
+            if self.steps[..kept].iter().any(|s| s.id == p.id) {
                 continue;
+            }
+            if p.id == 0 || self.steps.iter().any(|s| s.id == p.id) {
+                return no("Every step in the plan needs its own number, from 1 up.");
             }
             if p.piece.trim().is_empty() || p.concept.trim().is_empty() {
                 return no("Every step needs a piece and a concept.");
@@ -341,18 +355,18 @@ impl Course {
                 .position(|s| s.id == p.id)
                 .map(|i| open.remove(i));
             // A step that now teaches something else starts from scratch.
-            let kept = old
+            let same = old
                 .as_ref()
                 .filter(|o| o.concept.trim().eq_ignore_ascii_case(p.concept.trim()));
             let step = Step {
-                id: old.as_ref().map(|o| o.id).unwrap_or_else(|| self.new_id()),
+                id: p.id,
                 piece: p.piece.trim().into(),
                 concept: p.concept.trim().into(),
                 why: p.why.trim().into(),
-                state: kept.map_or(StepState::Todo, |k| k.state),
-                answers: kept.map_or(0, |k| k.answers),
-                wrong: kept.map_or(0, |k| k.wrong),
-                evidence: kept.map(|k| k.evidence.clone()).unwrap_or_default(),
+                state: same.map_or(StepState::Todo, |k| k.state),
+                answers: same.map_or(0, |k| k.answers),
+                wrong: same.map_or(0, |k| k.wrong),
+                evidence: same.map(|k| k.evidence.clone()).unwrap_or_default(),
             };
             self.steps.push(step);
         }
@@ -363,8 +377,11 @@ impl Course {
     }
 
     /// Counts an answer towards the step it was asked for. Decisions, such as
-    /// picking a colour, show nothing about understanding, so skip those.
-    pub fn answered(&mut self, step: u32, correct: Option<bool>) {
+    /// picking a colour, show nothing about understanding, so they don't count.
+    pub fn answered(&mut self, step: u32, question: &Block, correct: Option<bool>) {
+        if question.is_decision() {
+            return;
+        }
         if let Some(s) = self.step_mut(step) {
             s.answers += 1;
             s.wrong += u32::from(correct == Some(false));
@@ -374,11 +391,16 @@ impl Course {
     /// The app has seen this build work.
     pub fn built(&mut self, step: u32, version: i64) {
         self.version = Some(version);
+        self.building = None;
         if let Some(s) = self.step_mut(step) {
             s.state = StepState::Built;
         }
-        // Steps finished out of order still count, so keep built ones first.
-        self.steps.sort_by_key(|s| s.state != StepState::Built);
+    }
+
+    /// The build couldn't be made to work. The step stays learned, so the
+    /// teacher can try again.
+    pub fn build_failed(&mut self) {
+        self.building = None;
     }
 
     /// Worth a mentor's attention.

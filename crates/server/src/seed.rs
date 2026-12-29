@@ -1,15 +1,14 @@
 //! Accounts and a little history for trying the demo.
 
 use crate::{
-    App, auth,
-    db::{self, now},
+    App,
+    ai::demo,
+    auth,
+    db::{self, Event},
     error::Api,
 };
-use club_core::{
-    Action, Project, Settings,
-    project::{Quiz, Reflection},
-};
-use rusqlite::params;
+use club_core::course::{Brief, Course, Experience};
+use serde_json::json;
 
 pub struct Login {
     pub who: &'static str,
@@ -19,26 +18,18 @@ pub struct Login {
 /// Fills an empty database. With `fixed`, logins are the well-known demo ones,
 /// which is only sensible when nobody else can reach the server.
 pub fn demo(app: &App, fixed: bool) -> Api<Option<Vec<Login>>> {
-    let secret = |known: &str| {
-        if fixed {
+    let login = |who, known: &str| Login {
+        who,
+        secret: if fixed {
             known.to_string()
         } else {
             format!("{}{}", auth::new_code(), auth::new_code())
-        }
+        },
     };
     let logins = vec![
-        Login {
-            who: "mentor",
-            secret: secret("demo-mentor"),
-        },
-        Login {
-            who: "Robin",
-            secret: secret("ROBN-2345"),
-        },
-        Login {
-            who: "Sky",
-            secret: secret("SKYE-2345"),
-        },
+        login("mentor", "demo-mentor"),
+        login("Robin", "ROBN-2345"),
+        login("Sky", "SKYE-2345"),
     ];
     app.db.tx(|c| {
         if c.query_row("SELECT EXISTS(SELECT 1 FROM mentors)", [], |r| r.get(0))? {
@@ -47,42 +38,116 @@ pub fn demo(app: &App, fixed: bool) -> Api<Option<Vec<Login>>> {
         auth::add_mentor(c, logins[0].who, &logins[0].secret)?;
         auth::add_kid(c, logins[1].who, &logins[1].secret)?;
         let sky = auth::add_kid(c, logins[2].who, &logins[2].secret)?;
-
-        // Sky has done this before, so review cards and fading help show up.
-        let s = Settings::default();
-        let mut p = Project::new(1);
-        p.apply(Action::SetQuestion { text: "Why do volcanoes erupt in some places and not others?".into() }, &[])?;
-        while !p.finished {
-            p.force_advance()?;
-        }
-        let quiz = |predicted, marks: [u8; 2]| -> Api<Quiz> {
-            let items: Vec<_> = marks
-                .iter()
-                .enumerate()
-                .map(|(i, m)| serde_json::json!({"id": 900 + i, "question": "Demo question", "key": "", "answer": "Demo answer", "mark": m, "feedback": "", "marked_by_mentor": false}))
-                .collect();
-            Ok(serde_json::from_value(serde_json::json!({"predicted": predicted, "items": items}))?)
-        };
-        p.quizzes = vec![quiz(90, [1, 1])?, quiz(60, [2, 1])?];
-        debug_assert!(p.quizzes[1].percent() >= Some(s.quiz_pass_percent));
-        p.reflection = Reflection {
-            what_worked: "Teaching my little brother about magma".into(),
-            what_was_hard: "I thought I knew it but the quiz said no".into(),
-            next_time: "I'll quiz myself after every session, not just at the end".into(),
-        };
-        let pid = db::add_project(c, sky, &p)?;
-        for (i, (q, a)) in [
-            ("Why do volcanoes often sit in long lines?", "They form where the plates of the Earth's crust meet, and those edges are long lines."),
-            ("What makes some eruptions explode and others just flow?", "Thick magma traps gas until it bursts. Runny magma lets the gas escape."),
-        ]
-        .iter()
-        .enumerate()
-        {
-            c.execute(
-                "INSERT INTO cards(kid_id, project_id, item_id, question, answer, due) VALUES(?1,?2,?3,?4,?5,?6)",
-                params![sky, pid, 900 + i as i64, q, a, now()],
-            )?;
-        }
+        sky_so_far(c, sky)?;
         Ok(Some(logins))
     })
+}
+
+/// Sky has built one piece and is having trouble with the next, so there's
+/// something to see on the mentor's side.
+fn sky_so_far(c: &rusqlite::Connection, sky: i64) -> Api<()> {
+    let mut course = Course::new(Brief {
+        idea: "A game where you pick a knight or a wizard and fight monsters".into(),
+        must_do: "Two heroes who can do different things".into(),
+        amazing: "Loads of monsters at once".into(),
+        enjoys: "Castles, dragons and drawing".into(),
+        age: 11,
+        experience: Experience::Little,
+    });
+    let id = db::add_course(c, sky, &course)?;
+    let question = |text: &str, options: serde_json::Value| json!({"kind": "choose", "text": text, "options": options});
+    let say = |text: &str| json!({"kind": "say", "text": text});
+    // One lesson, and optionally which option they picked.
+    let mut last = db::add_turn(c, id, &Event::Started, "shown", "")?;
+    let mut lesson = |c: &rusqlite::Connection,
+                      course: &mut Course,
+                      mut v: serde_json::Value,
+                      pick: Option<&str>|
+     -> Api<Option<i64>> {
+        let base = json!({"title": "", "plan": [], "understood": false, "evidence": "", "build": "", "remember": [], "forget": [], "notes_used": []});
+        for (k, x) in base.as_object().into_iter().flatten() {
+            if v.get(k).is_none() {
+                v[k] = x.clone();
+            }
+        }
+        let l: club_core::course::Lesson = serde_json::from_value(v)?;
+        let made = course.apply(&l)?;
+        let build = match made {
+            club_core::course::Build::None => None,
+            _ => Some(db::add_build(c, id, l.working_on, "reward", &l.build)?),
+        };
+        let on = l.working_on;
+        let asked = l.blocks.last().cloned();
+        let mut event = Event::Lesson {
+            lesson: Box::new(l),
+            seen: last,
+            answer: None,
+            demo: None,
+            build,
+        };
+        let turn = db::add_turn(c, id, &event, "shown", "")?;
+        if let (Some(pick), Some(q)) = (pick, asked) {
+            let seed = turn as u64;
+            let at = q
+                .shown_order(seed)
+                .iter()
+                .position(|i| q.options[*i].text == pick)
+                .unwrap_or(0);
+            let a = q.answer(seed, &[at], "")?;
+            course.answered(on, &q, a.correct);
+            let said = Event::Answered {
+                turn,
+                asked: q.text.clone(),
+                given: a.given.clone(),
+                correct: a.correct,
+                decision: q.is_decision(),
+            };
+            if let Event::Lesson { answer, .. } = &mut event {
+                *answer = Some(a);
+            }
+            db::save_turn(c, turn, &event)?;
+            last = db::add_turn(c, id, &said, "shown", "")?;
+        }
+        Ok(build)
+    };
+    lesson(
+        c,
+        &mut course,
+        json!({
+            "title": "Castle Heroes", "working_on": 1,
+            "plan": [
+                {"id": 1, "piece": "A character select screen", "concept": "Making choices with if and else", "why": "The game has to show the hero the player picked."},
+                {"id": 2, "piece": "Spells that run out", "concept": "Remembering things with variables", "why": "The game has to remember how much magic is left."},
+                {"id": 3, "piece": "Waves of monsters", "concept": "Repeating things with loops", "why": "Nobody wants to write the same line for every monster."}
+            ],
+            "blocks": [say("Your players will pick a hero, and the game has to show the right one."), question("The player taps the knight. What should the game do first?", json!([
+                {"text": "Check which hero was tapped", "correct": true, "reply": "First check, then decide."},
+                {"text": "Show the wizard", "reply": "But they tapped the knight! What does the game need to know?"}]))],
+            "remember": [{"kind": "enjoys", "text": "Drawing castles and dragons"}],
+        }),
+        Some("Check which hero was tapped"),
+    )?;
+    let build = lesson(
+        c,
+        &mut course,
+        json!({
+            "working_on": 1, "understood": true, "evidence": "Said the game has to check which hero was tapped before showing one.",
+            "build": "LEVEL=1 POWER=fireball", "blocks": [say("You've got it. Watch this!")],
+            "remember": [{"kind": "understands", "text": "if and else, using the two heroes"}],
+        }),
+        None,
+    )?;
+    if let Some(b) = build {
+        let mut made = db::build(c, b)?;
+        made.status = "ready".into();
+        made.summary =
+            "Pick a knight or a wizard, then walk and jump in front of the castle.".into();
+        made.idea = "  if (hero === \"knight\") {\n    heroPicture = \"🛡️\"\n  } else {\n    heroPicture = \"🧙\"\n  }".into();
+        db::save_build(c, &made, Some(&demo::game(1, "fireball")))?;
+        course.built(1, b);
+        last = db::add_turn(c, id, &Event::BuildReady { build: b }, "shown", "")?;
+    }
+    let _ = &last;
+    db::save_course(c, id, &course)?;
+    Ok(())
 }

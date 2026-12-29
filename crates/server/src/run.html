@@ -1,0 +1,159 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Project</title>
+<script>
+  // Goes in front of every project. It reports problems to the app, stands in
+  // for what the sandbox takes away, and stops endless loops.
+  function prelude(cfg) {
+    const app = parent
+    const tell = (type, more) => app.postMessage({ club: cfg.id, type, ...more }, '*')
+    const errors = []
+    const problem = (text) => {
+      text = String(text)
+      // Python puts the useful part last.
+      if (text.length > 400) text = text.startsWith('Traceback') ? '…' + text.slice(-400) : text.slice(0, 400)
+      if (errors.length < 10 && !errors.includes(text)) {
+        errors.push(text)
+        tell('problem', { text })
+      }
+    }
+    const where = (e) => (e.lineno ? ` (line ${e.lineno})` : '')
+    addEventListener('error', (e) => {
+      if (e instanceof ErrorEvent) problem((e.message || 'Error') + where(e))
+      else if (e.target && e.target !== window) problem(`Couldn't load a <${e.target.tagName.toLowerCase()}>: ${e.target.src || e.target.href || ''}`)
+    }, true)
+    addEventListener('unhandledrejection', (e) => problem(e.reason?.message ?? e.reason))
+    addEventListener('securitypolicyviolation', (e) => problem(`Blocked by the sandbox (${e.effectiveDirective}): ${e.blockedURI}`))
+    const log = console.error.bind(console)
+    console.error = (...a) => { log(...a); problem(a.map((x) => x?.message ?? x).join(' ')) }
+
+    // The real ones throw here. These forget everything when the page closes.
+    for (const name of ['localStorage', 'sessionStorage']) {
+      const data = new Map()
+      const store = {
+        getItem: (k) => data.get(String(k)) ?? null,
+        setItem: (k, v) => void data.set(String(k), String(v)),
+        removeItem: (k) => void data.delete(String(k)),
+        clear: () => data.clear(),
+        key: (i) => [...data.keys()][i] ?? null,
+      }
+      Object.defineProperty(window, name, {
+        value: new Proxy(store, {
+          get: (t, k) => (k === 'length' ? data.size : k in t ? t[k] : data.get(k)),
+          set: (t, k, v) => (data.set(String(k), String(v)), true),
+          deleteProperty: (t, k) => (data.delete(k), true),
+        }),
+      })
+    }
+
+    // The app puts a call to this in every loop. The channel only gets a turn
+    // when the page isn't stuck, so loops that pause can run for ever.
+    const clear = new MessageChannel()
+    let started = 0
+    let n = 0
+    clear.port1.onmessage = () => { started = 0 }
+    const late = (limit) => {
+      const now = performance.now()
+      if (!started) {
+        started = now
+        clear.port2.postMessage(0)
+      } else if (now - started > limit) {
+        started = 0
+        throw new Error('A loop ran for too long without stopping')
+      }
+    }
+    window.__clubTick = () => { if (!(n = (n + 1) & 63)) late(2000) }
+    window.__clubTickPython = () => late(10000)
+
+    let loading = 0
+    window.loadPython = async () => {
+      loading++
+      tell('loading')
+      try {
+        const { loadPyodide } = await import(cfg.lib + 'pyodide/pyodide.mjs')
+        const py = await loadPyodide({ indexURL: cfg.lib + 'pyodide/' })
+        py.runPython(`
+import sys
+def _club_guard():
+    from js import __clubTickPython as late
+    n = 0
+    def trace(frame, event, arg):
+        nonlocal n
+        n += 1
+        if n % 5000 == 0:
+            late()
+        return trace
+    sys.settrace(trace)
+_club_guard()
+del _club_guard
+`)
+        return py
+      } finally {
+        loading--
+      }
+    }
+
+    // A link or form would take the whole window somewhere else.
+    addEventListener('submit', (e) => e.preventDefault())
+    addEventListener('click', (e) => {
+      const a = e.target.closest?.('a[href]')
+      if (a && !a.getAttribute('href').startsWith('#')) {
+        e.preventDefault()
+        problem(`A link to another page doesn't work here: ${a.getAttribute('href')}`)
+      } else if (a) {
+        // The page has no address of its own, so scroll there by hand.
+        e.preventDefault()
+        document.getElementById(a.getAttribute('href').slice(1))?.scrollIntoView()
+      }
+    })
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+    const empty = () => {
+      if (document.body?.innerText.trim()) return false
+      return !document.querySelector('canvas, svg, img, video, button, input')
+    }
+    async function test() {
+      const began = performance.now()
+      await wait(500)
+      while (loading && performance.now() - began < 40000) await wait(200)
+      for (const b of [...document.querySelectorAll('button, [role=button], canvas')].slice(0, 6)) {
+        if (!b.isConnected || b.disabled) continue
+        const r = b.getBoundingClientRect()
+        const at = { bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, isPrimary: true }
+        b.dispatchEvent(new PointerEvent('pointerdown', at))
+        b.dispatchEvent(new PointerEvent('pointerup', at))
+        b.dispatchEvent(new MouseEvent('click', at))
+        await wait(120)
+      }
+      for (const [key, code] of [['ArrowRight', 'ArrowRight'], ['ArrowUp', 'ArrowUp'], [' ', 'Space'], ['Enter', 'Enter'], ['a', 'KeyA']]) {
+        const k = { key, code, bubbles: true, cancelable: true }
+        const target = document.activeElement ?? document.body
+        target.dispatchEvent(new KeyboardEvent('keydown', k))
+        await wait(60)
+        target.dispatchEvent(new KeyboardEvent('keyup', k))
+      }
+      await wait(Math.max(300, 2500 - (performance.now() - began)))
+      if (empty()) problem('The page is empty')
+      tell('tested', { errors })
+    }
+    addEventListener('load', () => {
+      tell('alive')
+      if (cfg.test) void test()
+    })
+  }
+
+  addEventListener('message', (e) => {
+    if (e.source !== parent || typeof e.data?.html !== 'string') return
+    const lib = new URL('/lib/', location.href).href
+    const imports = { three: lib + 'three/three.module.js', 'three/addons/': lib + 'three/addons/' }
+    const cfg = { id: e.data.id, test: e.data.test === true, lib }
+    const safe = (x) => JSON.stringify(x).replace(/</g, '\\u003c')
+    const html = e.data.html.replace(/^\s*<!doctype[^>]*>/i, '')
+    const end = '</' + 'script>'
+    const start = `<!doctype html><meta charset="utf-8"><script>(${prelude})(${safe(cfg)})${end}<script type="importmap">${safe({ imports })}${end}`
+    document.open()
+    document.write(start + html)
+    document.close()
+  }, { once: true })
+  parent.postMessage({ club: 'run', type: 'hello' }, '*')
+</script>

@@ -5,28 +5,43 @@ pub mod claude;
 pub mod demo;
 pub mod skills;
 
+use crate::db::Turn;
 use async_trait::async_trait;
-use club_core::{Stage, project::Note};
-use serde::{Deserialize, Serialize};
+use club_core::course::{Course, Lesson};
+use std::sync::{Mutex, PoisonError};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-    Kid,
-    Coach,
+    /// The child, or the app telling the teacher what happened.
+    Child,
+    /// The teacher's own past replies, as JSON.
+    Teacher,
 }
 
-/// Everything one coaching reply needs, and nothing it doesn't.
+/// Everything one reply from the teacher needs. No names.
 #[derive(Debug, Clone)]
-pub struct TutorJob {
-    pub stage: Stage,
-    pub hint_level: u8,
-    /// The kid's main question, which the AI must never just answer.
-    pub question: String,
-    /// Stage-specific project details, already escaped.
-    pub project: String,
-    pub history: Vec<(Role, String)>,
-    pub kid_says: String,
+pub struct TeachJob {
+    /// The conversation, oldest first, ending with what to reply to. Earlier
+    /// messages never change, so they can be cached.
+    pub messages: Vec<(Role, String)>,
+    /// The facts right now: brief, plan, memory, notes. Changes every time.
+    pub details: String,
+    /// The same facts for the scripted demo, which can't read.
+    pub course: Course,
+    pub turns: Vec<Turn>,
+}
+
+#[derive(Debug, Clone)]
+pub struct BuildJob {
+    /// `demo`, `reward` or `change`.
+    pub kind: String,
+    pub instructions: String,
+    pub age: u8,
+    pub title: String,
+    /// The file to start from. Empty for a new one.
+    pub html: String,
+    /// What went wrong with `html`, when it's a failed try.
+    pub errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,16 +50,29 @@ pub struct Verdict {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Mark {
-    pub mark: u8,
-    pub feedback: String,
+/// Tokens one request used.
+#[derive(Debug, Clone)]
+pub struct Used {
+    pub model: String,
+    pub input: i64,
+    pub cached: i64,
+    pub output: i64,
 }
 
-pub struct Answered<'a> {
-    pub question: &'a str,
-    pub key: &'a str,
-    pub answer: &'a str,
+/// Collects what a piece of work used, even when some of it fails.
+#[derive(Debug, Default)]
+pub struct Meter(Mutex<Vec<Used>>);
+
+impl Meter {
+    pub fn add(&self, u: Used) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(u);
+    }
+    pub fn take(&self) -> Vec<Used> {
+        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
 }
 
 /// The AI couldn't give a usable answer. Callers always have a safe fallback.
@@ -61,17 +89,24 @@ pub type AiResult<T> = Result<T, AiError>;
 
 #[async_trait]
 pub trait Model: Send + Sync {
-    /// `rejected` is an earlier reply and why the checker turned it down.
-    async fn tutor(&self, job: &TutorJob, rejected: Option<(&str, &str)>) -> AiResult<String>;
-    async fn check(&self, job: &TutorJob, reply: &str) -> AiResult<Verdict>;
+    /// `rejected` is an earlier reply and why it was turned down.
+    async fn teach(
+        &self,
+        job: &TeachJob,
+        rejected: Option<(&Lesson, &str)>,
+        m: &Meter,
+    ) -> AiResult<Lesson>;
+    async fn check(&self, job: &TeachJob, lesson: &Lesson, m: &Meter) -> AiResult<Verdict>;
     /// `Some(reason)` when a mentor should know about this text.
-    async fn concern(&self, text: &str) -> AiResult<Option<String>>;
-    /// `(question, answer key)` for each note, in order.
-    async fn write_quiz(&self, question: &str, notes: &[Note]) -> AiResult<Vec<(String, String)>>;
-    async fn mark_quiz(&self, answers: &[Answered<'_>]) -> AiResult<Vec<Mark>>;
-    /// Did the kid deal with the student's question, right or wrong?
-    async fn addresses(&self, question: &str, answer: &str) -> AiResult<bool>;
-    async fn talk_questions(&self, project: &str) -> AiResult<Vec<String>>;
+    async fn concern(&self, text: &str, m: &Meter) -> AiResult<Option<String>>;
+    /// The builder's raw text. `on_text` gets each piece as it's written.
+    async fn build(
+        &self,
+        job: &BuildJob,
+        on_text: &(dyn Fn(&str) + Send + Sync),
+        m: &Meter,
+    ) -> AiResult<String>;
+    async fn check_build(&self, job: &BuildJob, html: &str, m: &Meter) -> AiResult<Verdict>;
 }
 
 /// Keeps a kid's text from closing the tags it is wrapped in.

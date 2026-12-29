@@ -11,3 +11,9 @@ rust-version = "1.94.1"
 [profile.release]
 lto = "thin"
 strip = true
+
+# Password hashing is slow on purpose, and painfully so without this.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
