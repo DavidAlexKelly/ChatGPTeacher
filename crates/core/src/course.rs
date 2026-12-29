@@ -84,6 +84,50 @@ impl BlockKind {
     }
 }
 
+/// The kinds of question there are. `skills/questions.md` says how to use each.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(inline)]
+pub enum QuestionType {
+    /// Not a question.
+    #[default]
+    None,
+    /// What a word means in their project.
+    Words,
+    /// What kind of value something is.
+    DataType,
+    /// What this code shows or does.
+    Predict,
+    /// The missing part of some code.
+    Gap,
+    /// What's wrong with some code.
+    Bug,
+    /// The order things happen in.
+    Order,
+    /// What changes if one thing changes.
+    Effect,
+    /// The idea in a new situation.
+    Scenario,
+    /// In their own words.
+    Explain,
+    /// Theirs to decide. Nothing is right or wrong.
+    Decision,
+}
+
+impl QuestionType {
+    fn fits(self, kind: BlockKind) -> bool {
+        use BlockKind::*;
+        match self {
+            Self::None => !kind.is_question(),
+            Self::Words | Self::DataType | Self::Effect => matches!(kind, Choose | Match),
+            Self::Predict | Self::Gap | Self::Bug | Self::Scenario => kind == Choose,
+            Self::Order => kind == Order,
+            Self::Explain => kind == Write,
+            Self::Decision => matches!(kind, Choose | Write),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Choice {
     pub text: String,
@@ -106,11 +150,27 @@ pub struct CodeLine {
     pub note: String,
 }
 
+/// Lessons saved before there were types have none, but a new one must say.
+fn needs_a_type(schema: &mut schemars::Schema) {
+    if let Some(all) = schema.get_mut("required").and_then(|r| r.as_array_mut()) {
+        all.push("question".into());
+    }
+    if let Some(q) = schema.pointer_mut("/properties/question")
+        && let Some(q) = q.as_object_mut()
+    {
+        q.remove("default");
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = needs_a_type)]
 pub struct Block {
     pub kind: BlockKind,
     /// For `code`, a short title.
     pub text: String,
+    /// Which type of question this is. `none` for everything else.
+    #[serde(default)]
+    pub question: QuestionType,
     #[serde(default)]
     pub options: Vec<Choice>,
     #[serde(default)]
@@ -188,10 +248,20 @@ pub struct Step {
     pub concept: String,
     pub why: String,
     pub state: StepState,
+    /// The idea has been explained.
+    #[serde(default)]
+    pub taught: bool,
     /// Questions about the idea they've answered, right or wrong.
     pub answers: u32,
     pub wrong: u32,
     pub evidence: String,
+}
+
+impl Step {
+    /// Answers that weren't wrong.
+    pub fn right(&self) -> u32 {
+        self.answers.saturating_sub(self.wrong)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -226,6 +296,9 @@ pub enum Build {
     Change(u32),
 }
 
+/// Right answers needed before they can be said to understand an idea. Until
+/// then questions are ones to tap, so nobody faces a blank box straight away.
+pub const RIGHT_NEEDED: u32 = 2;
 const MAX_STEPS: usize = 30;
 const MAX_MEMORY: usize = 40;
 
@@ -285,10 +358,35 @@ impl Course {
         if step.state == StepState::Todo {
             step.state = StepState::Learning;
         }
+        let teaching = l.blocks.iter().filter(|b| !b.kind.is_question());
+        let shows = |b: &Block| matches!(b.kind, BlockKind::Code | BlockKind::Demo);
+        step.taught |= teaching.clone().count() >= 3 && teaching.clone().any(shows);
+        if let Some(q) = l.blocks.last().filter(|b| b.kind.is_question())
+            && !q.is_decision()
+            && step.state == StepState::Learning
+        {
+            if !step.taught && step.answers == 0 {
+                return no(format!(
+                    "Teach \"{}\" before you ask about it. Use at least 3 blocks before the question, with a code or demo block among them, all about their project.",
+                    step.concept
+                ));
+            }
+            if q.kind == BlockKind::Write && step.right() < RIGHT_NEEDED {
+                return no(format!(
+                    "It's too early for a written answer. Until they've got {RIGHT_NEEDED} questions right on this idea, use a type they can tap."
+                ));
+            }
+        }
         if l.understood && step.state == StepState::Learning {
             if step.answers == 0 {
                 return no(format!(
                     "They haven't answered a question about \"{}\" yet, so you can't know they understand it. Ask one first.",
+                    step.concept
+                ));
+            }
+            if step.right() < RIGHT_NEEDED {
+                return no(format!(
+                    "They need {RIGHT_NEEDED} right answers about \"{}\" before you can say they understand it. Ask another type of question.",
                     step.concept
                 ));
             }
@@ -364,6 +462,7 @@ impl Course {
                 concept: p.concept.trim().into(),
                 why: p.why.trim().into(),
                 state: same.map_or(StepState::Todo, |k| k.state),
+                taught: same.is_some_and(|k| k.taught),
                 answers: same.map_or(0, |k| k.answers),
                 wrong: same.map_or(0, |k| k.wrong),
                 evidence: same.map(|k| k.evidence.clone()).unwrap_or_default(),
@@ -425,6 +524,28 @@ fn check_blocks(blocks: &[Block]) -> Rule {
         if b.text.trim().is_empty() && b.kind != BlockKind::Code {
             return no("A block has no text.");
         }
+        if !b.question.fits(b.kind) {
+            return no(if b.kind.is_question() {
+                "Give the question a type that goes with its kind. See the list of question types."
+            } else {
+                "Only a question can have a question type."
+            });
+        }
+        if b.kind.is_question() {
+            if crate::text::word_count(&b.text) > 45 {
+                return no(
+                    "The question is too long. Ask one short thing, and put the background in a say block.",
+                );
+            }
+            if b.text.matches('?').count() > 1 && b.question != QuestionType::Decision {
+                return no("That's more than one question. Ask one thing.");
+            }
+            if matches!(b.question, QuestionType::Gap | QuestionType::Bug)
+                && !blocks.iter().any(|b| b.kind == BlockKind::Code)
+            {
+                return no("Show the code this question is about in a code block before it.");
+            }
+        }
         let texts: Vec<_> = b.options.iter().map(|o| o.text.trim()).collect();
         let bad = texts.iter().any(|t| t.is_empty())
             || (1..texts.len()).any(|i| texts[..i].contains(&texts[i]));
@@ -436,6 +557,12 @@ fn check_blocks(blocks: &[Block]) -> Rule {
                 if b.options.iter().filter(|o| o.correct).count() > 1 {
                     return no(
                         "A choose question can have one correct option, or none when it's their decision.",
+                    );
+                }
+                let right = b.options.iter().any(|o| o.correct);
+                if right == (b.question == QuestionType::Decision) {
+                    return no(
+                        "Mark one option correct, unless the type is decision. Then mark none.",
                     );
                 }
             }
@@ -497,7 +624,8 @@ impl Block {
 
     /// True for a choice that's theirs to make.
     pub fn is_decision(&self) -> bool {
-        self.kind == BlockKind::Choose && !self.options.iter().any(|o| o.correct)
+        self.question == QuestionType::Decision
+            || self.kind == BlockKind::Choose && !self.options.iter().any(|o| o.correct)
     }
 
     /// Marks an answer. `picks` are positions in the shown order.

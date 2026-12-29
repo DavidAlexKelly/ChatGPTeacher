@@ -46,11 +46,14 @@ async fn from_an_idea_to_a_finished_game() {
     let q = c
         .answer(&after_first, &["Check that", "Take 1", "Show the"])
         .await;
+    let q = c.answer(&q, &["3"]).await;
     assert_eq!(q["blocks"][0]["text"], "You've got it. Watch this!");
     let q = c.passes().await;
     // The left sides are number < 6, < 100, < 0.
-    c.answer(&q, &["6 monsters", "huge crowd", "no monsters"])
+    let q = c
+        .answer(&q, &["6 monsters", "huge crowd", "no monsters"])
         .await;
+    c.answer(&q, &["becomes 10"]).await;
     c.passes().await;
     let v = c.state().await;
     assert_eq!(v["course"]["finished"], true);
@@ -113,7 +116,7 @@ async fn right_answers_stay_on_the_server_until_answered() {
     assert_eq!(q["open"], true);
     c.answer(&q, &["guesses"]).await;
     let v = c.state().await;
-    let answered = &v["course"]["turns"][0]["blocks"][2]["answer"];
+    let answered = &v["course"]["turns"][0]["blocks"][4]["answer"];
     assert_eq!(answered["correct"], false);
     assert!(
         answered["reply"]
@@ -128,10 +131,29 @@ async fn right_answers_stay_on_the_server_until_answered() {
 }
 
 #[tokio::test]
+async fn a_question_stays_open_while_they_ask_about_something_else() {
+    let (c, f) = club().await;
+    let q = c.start().await;
+    c.say("what does else mean?").await;
+    c.say("show me another example").await;
+    let told = f.get(|m| m.jobs.last().unwrap().details.clone());
+    assert!(told.contains("<question_still_open>The player taps the wizard"));
+    assert_eq!(c.state().await["course"]["turns"][0]["open"], true);
+    let next = c.answer(&q, &["It checks"]).await;
+    assert_eq!(next["blocks"][2]["text"], "Which word goes in the gap?");
+    // The newer question takes over.
+    let again = json!({"turn": q["id"], "picks": [0]});
+    assert_eq!(c.call(&c.kid, "POST", "/kid/answer", again).await.0, 409);
+    let told = f.get(|m| m.jobs.last().unwrap().details.clone());
+    assert!(told.contains("1 of the 2 right"), "{told}");
+    assert!(told.contains("<question_types_used_on_this_step>scenario<"));
+}
+
+#[tokio::test]
 async fn a_build_that_breaks_goes_back_then_gives_up() {
     let (c, f) = club().await;
     let q = c.start().await;
-    let q = c.answer(&q, &["It checks"]).await;
+    let q = c.first_idea(&q).await;
     c.answer(&q, &["Ice"]).await;
     let mut last = Value::Null;
     for n in 1..=3 {
@@ -191,7 +213,7 @@ async fn a_build_that_breaks_goes_back_then_gives_up() {
 async fn bad_files_never_reach_the_child() {
     let (c, f) = club().await;
     let q = c.start().await;
-    let q = c.answer(&q, &["It checks"]).await;
+    let q = c.first_idea(&q).await;
     let file =
         |body: &str| format!("<summary>s</summary><app><!doctype html><html>{body}</html></app>");
     f.set(|m| {
@@ -491,7 +513,7 @@ async fn daily_limits_hold() {
 async fn a_restart_picks_up_where_it_left_off() {
     let (c, _) = club().await;
     let q = c.start().await;
-    let q = c.answer(&q, &["It checks"]).await;
+    let q = c.first_idea(&q).await;
     c.answer(&q, &["Ice"]).await;
     c.until("a build to test", |p| p["to_check"][0].is_object())
         .await;

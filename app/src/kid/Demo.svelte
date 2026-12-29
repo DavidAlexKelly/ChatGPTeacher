@@ -28,7 +28,7 @@
 
 <style>
   figure { margin: 0; display: grid; gap: 0.3rem; }
-  .frame { height: min(22rem, 60vh); border: 2px solid var(--line); border-radius: var(--round); overflow: hidden; }
+  .frame { height: min(28rem, 60vh); border: 2px solid var(--line); border-radius: var(--round); overflow: hidden; }
   .making { animation: glow 1.4s infinite alternate; }
   @keyframes glow { to { background: var(--sun-pale); } }
 </style>

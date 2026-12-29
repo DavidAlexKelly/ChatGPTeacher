@@ -6,8 +6,9 @@
   import Code from './Code.svelte'
   import Demo from './Demo.svelte'
   import Question from './Question.svelte'
+  import Words from './Words.svelte'
 
-  let { c }: { c: Course } = $props()
+  let { c, shown }: { c: Course; shown: boolean } = $props()
   // svelte-ignore state_referenced_locally
   const text = new Draft(`${c.id}:say`)
   let sending = $state('')
@@ -20,6 +21,7 @@
   $effect(() => {
     const id = last?.id ?? 0
     void sending
+    if (!shown) return // On a phone it's hidden behind the project, with nothing to scroll.
     void c.thinking
     void tick().then(() => {
       if (!box) return
@@ -34,11 +36,26 @@
     e?.preventDefault()
     const said = text.v.trim()
     if (!said || kid.busy) return
-    sending = said
     text.clear()
-    if (!(await kid.send('/say', { text: said })) && !text.v) text.v = said
-    sending = ''
+    if (!(await say(said)) && !text.v) text.v = said
   }
+  async function say(said: string) {
+    sending = said
+    const ok = await kid.send('/say', { text: said })
+    sending = ''
+    return ok
+  }
+
+  const HELP = [
+    ["I don't get it", "I don't get it yet. Can you explain it a different way?"],
+    ['Show me an example', 'Can you show me another example?'],
+    ['Tell me more', "I'm curious. Can you tell me more about this?"],
+  ] as const
+  /** Still waiting for an answer, even if they've asked about something else since. */
+  let question = $derived(c.turns.find((t) => t.type === 'lesson' && t.open))
+  let quiet = $derived(!c.thinking && !sending && last?.type === 'lesson')
+  let learning = $derived(c.steps.find((s) => s.id === c.current)?.state !== 'built')
+  const back = () => box.querySelector(`[data-turn="${question?.id}"] .q`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   const keys = (e: KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); void send() }
   }
@@ -57,7 +74,7 @@
           <p class="built"><span aria-hidden="true">★</span> {t.kind === 'change' ? 'Changed' : 'Built'}: {t.summary}</p>
         {:else if t.type === 'lesson'}
           {#each t.blocks as b, i (i)}
-            {#if b.kind === 'say'}<p class="bubble said">{b.text}</p>
+            {#if b.kind === 'say'}<p class="bubble said"><Words t={b.text} /></p>
             {:else if b.kind === 'code'}<Code title={b.text} lines={b.lines ?? []} fresh={t === last} />
             {:else if b.kind === 'demo'}{#if t.demo}<Demo demo={t.demo} live={t.id === lastDemo} />{/if}
             {:else}<Question {b} turn={t.id} open={t.open} />{/if}
@@ -71,6 +88,13 @@
       {#if !c.turns.length}<p class="soft small">Working out how to build your idea, and what you'll learn on the way. This can take a minute.</p>{/if}
     {/if}
   </div>
+  {#if quiet}
+    <div class="help" role="group" aria-label="Quick replies">
+      {#if question && question !== last}<button class="small sun" onclick={back}>↑ Back to the question</button>
+      {:else if !question && !c.making && !c.finished}<button class="small sun" disabled={!!kid.busy} onclick={() => say("Got it. What's next?")}>Got it, what's next?</button>{/if}
+      {#if learning}{#each HELP as [name, words] (name)}<button class="small" disabled={!!kid.busy} onclick={() => say(words)}>{name}</button>{/each}{/if}
+    </div>
+  {/if}
   <form onsubmit={send}>
     <textarea bind:value={text.v} onkeydown={keys} maxlength="2000" rows="1" aria-label="Message to your teacher" placeholder="Ask anything, or say what you'd change…"></textarea>
     <button class="go" disabled={!!kid.busy || !text.v.trim()}>Send</button>
@@ -79,7 +103,10 @@
 </div>
 
 <style>
-  .talk { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 0.6rem; padding: 0.9rem; }
+  .talk { height: 100%; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-auto-rows: auto; gap: 0.6rem; padding: 0.9rem; }
+  .help { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .help button { border-color: var(--line); }
+  @media (max-width: 600px) { .help { flex-wrap: nowrap; overflow-x: auto; margin-inline: -0.9rem; padding-inline: 0.9rem; } .help button { flex: none; } }
   .log { position: relative; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 0.75rem; padding-right: 0.3rem; }
   .turn { display: grid; gap: 0.6rem; }
   .bubble { justify-self: start; align-self: flex-start; max-width: 94%; padding: 0.65rem 0.95rem; border-radius: 18px 18px 18px 4px; background: var(--leaf-pale); }

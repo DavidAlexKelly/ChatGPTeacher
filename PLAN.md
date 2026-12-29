@@ -37,7 +37,7 @@ The AI runs the lesson as a conversation, choosing from these in any order:
 
 | What | How it works |
 |---|---|
-| Ask | A question to tap or type: choose, order, match, predict, explain |
+| Ask | A question of a known type, filled in with their project: what a word means, data types, predict, fill the gap, spot the bug, order, what would change, a new situation, explain |
 | Show code | Code that types itself out, with explanations |
 | Show a demo | Anything interactive: an animation, a mini game, packets crossing a network |
 | Build | Adds to or changes the child's real project |
@@ -54,7 +54,8 @@ The quality comes from the AI's instructions and what it knows about the child. 
 
 The AI decides how to teach. The app enforces only these rules:
 
-- **Learn first, then build.** Building stays locked until the child has answered at least one question on the concept and the AI has judged that they understand it. Asking nicely doesn't skip it.
+- **Teach before asking.** The first question on a concept comes only after it has been explained and shown. The first questions are ones to tap. Writing comes later.
+- **Learn first, then build.** Building stays locked until the child has got two questions on the concept right and the AI has judged that they understand it. Asking nicely doesn't skip it.
 - **It has to work.** The app test-runs everything the AI builds before the child sees it. Errors go back to the AI to fix.
 - **Nothing gets lost.** Every build makes a save point the child can go back to.
 - **Computer science only.** Other topics are steered back to the project.

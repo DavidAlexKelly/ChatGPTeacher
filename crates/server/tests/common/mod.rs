@@ -280,10 +280,15 @@ impl Club {
             .await;
         self.reply().await
     }
+    /// Both questions about the first idea. Gives the decision that follows.
+    pub async fn first_idea(&self, q: &Value) -> Value {
+        let q = self.answer(q, &["It checks"]).await;
+        self.answer(&q, &["else"]).await
+    }
     /// From the form to the first working piece. Gives the reply after it.
     pub async fn first_piece(&self) -> Value {
         let q = self.start().await;
-        let q = self.answer(&q, &["It checks"]).await;
+        let q = self.first_idea(&q).await;
         self.answer(&q, &["Fireballs"]).await;
         self.passes().await
     }

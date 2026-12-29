@@ -61,6 +61,15 @@ async fn a_teaching_request_has_the_right_shape() {
     assert_eq!(format["type"], "json_schema");
     assert_eq!(format["schema"]["additionalProperties"], false);
     let system = sent["system"].to_string();
+    for part in ["# Teacher", "# Question types", "# How your reply works"] {
+        assert!(system.contains(part), "{part}");
+    }
+    let block = &format["schema"]["$defs"]["Block"];
+    assert!(
+        block["required"].to_string().contains("question"),
+        "{block}"
+    );
+    let system = sent["system"].to_string();
     assert!(
         system.contains("You teach computer science") && system.contains("How your reply works")
     );

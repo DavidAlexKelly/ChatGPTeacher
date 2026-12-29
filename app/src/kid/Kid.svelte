@@ -9,8 +9,10 @@
   import Talk from './Talk.svelte'
   import Tester from './Tester.svelte'
 
-  /** On narrow screens the lesson and the project take turns. */
+  /** The lesson has the screen to itself until there's something to see. Then
+   *  the project sits beside it, or takes turns with it on a narrow screen. */
   let pane = $state<'lesson' | 'project'>('lesson')
+  let byHand = $state(false)
   let news = $state<'' | 'lesson' | 'project'>('')
   let starting = $state(false)
 
@@ -32,8 +34,18 @@
   $effect(() => {
     if (lastTurn?.type === 'lesson') untrack(() => { if (pane === 'project' && !making) news = 'lesson' })
   })
-  function show(p: 'lesson' | 'project') {
+  // Back to learning: once they answer, the lesson gets its space back. Unless
+  // they opened the project themselves.
+  let learning = $derived(c?.steps.find((s) => s.id === c.current)?.state === 'learning')
+  let answers = $derived(c?.turns.filter((t) => t.type === 'lesson' && t.blocks.at(-1)?.answer).length ?? 0)
+  $effect(() => {
+    if (answers) untrack(() => { if (pane === 'project' && learning && !making && !byHand) show('lesson') })
+  })
+  let width = $state(0)
+  let has = $derived(!!c && (!!c.version || !!c.making))
+  function show(p: 'lesson' | 'project', hand = false) {
     pane = p
+    byHand = hand
     if (news === p) news = ''
   }
 
@@ -43,6 +55,8 @@
     else if (await kid.send(`/open/${id}`)) { starting = false; show('lesson') }
   }
 </script>
+
+<svelte:window bind:innerWidth={width} />
 
 {#if !s}
   <p class="wait" role="status">{kid.error || 'Opening your workshop…'}</p>
@@ -64,6 +78,9 @@
             <option value="new">+ New project</option>
           </select>
         {/if}
+        {#if has && !starting}
+          <button class="small show" aria-pressed={pane === 'project'} onclick={() => show(pane === 'project' ? 'lesson' : 'project', true)}>{pane === 'project' ? 'Hide my project' : 'Show my project'}{#if news === 'project'}<span class="dot"></span>{/if}</button>
+        {/if}
         <div class="out"><Confirm kind="small" label="Log out" needed={hasDrafts} question="You have writing you haven't sent. Log out and lose it?" yes="Log out" onyes={leave} /></div>
       </div>
       {#if c?.steps.length && !starting}<Path {c} />{/if}
@@ -76,15 +93,17 @@
     {#if !c || starting}
       <Brief first={!s.projects.length} onstart={() => { starting = false; show('lesson') }} />
     {:else}
+{#if has}
       <div class="switch" role="group" aria-label="Show">
         {#each [['lesson', 'Lesson'], ['project', 'My project']] as const as [id, name] (id)}
-          <button aria-pressed={pane === id} onclick={() => show(id)}>{name}{#if news === id}<span class="dot"><span class="vh"> has something new</span></span>{/if}</button>
+          <button aria-pressed={pane === id} onclick={() => show(id, true)}>{name}{#if news === id}<span class="dot"><span class="vh"> has something new</span></span>{/if}</button>
         {/each}
       </div>
+      {/if}
       {#key c.id}
         <main data-pane={pane}>
-          <section class="lesson" aria-label="Lesson"><Talk {c} /></section>
-          <section class="project" aria-label="My project"><Project {c} onlearn={() => show('lesson')} /></section>
+          <section class="lesson" aria-label="Lesson"><Talk {c} shown={pane === 'lesson' || width > 860} /></section>
+          {#if has}<section class="project" aria-label="My project"><Project {c} /></section>{/if}
         </main>
         <Tester {c} />
       {/key}
@@ -103,15 +122,21 @@
   select { flex: 0 1 20rem; min-width: 0; width: auto; min-height: 40px; padding: 0.2rem 0.6rem; background: #2b4a43; border-color: #4d6b63; color: #fff; border-radius: 999px; font-weight: 650; }
   .out { margin-left: auto; color: var(--ink); flex: none; }
   .error { margin: 0.75rem 1rem 0; }
+  .show { margin-left: auto; color: var(--ink); flex: none; }
+  .show + .out { margin-left: 0; }
   main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(20rem, 5fr) minmax(0, 7fr); gap: 1rem; padding: 1rem max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
   section { min-height: 0; min-width: 0; }
+  main[data-pane='lesson'] { grid-template-columns: minmax(0, 54rem); justify-content: center; font-size: 1.08rem; }
+  main[data-pane='lesson'] .project { display: none; }
   .switch { display: none; }
   .dot { display: inline-block; width: 0.7rem; height: 0.7rem; border-radius: 50%; background: var(--sun); margin-left: 0.4rem; border: 2px solid var(--ink); }
   @media (max-width: 860px) {
-    main { grid-template-columns: minmax(0, 1fr); padding-top: 0.75rem; }
+    main, main[data-pane='lesson'] { grid-template-columns: minmax(0, 1fr); padding-top: 0.75rem; font-size: inherit; }
+    .show { display: none; }
+    .show + .out { margin-left: auto; }
     .switch { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; padding: 0.75rem 1rem 0; }
     .switch button { border-color: var(--line); }
     .switch button[aria-pressed='true'] { background: var(--leaf); border-color: var(--leaf); color: #fff; }
-    main[data-pane='lesson'] .project, main[data-pane='project'] .lesson { display: none; }
+    main[data-pane='project'] .lesson { display: none; }
   }
 </style>

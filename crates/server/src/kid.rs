@@ -59,6 +59,7 @@ fn block_view(b: &Block, seed: u64, answer: Option<&Answer>) -> Value {
         BlockKind::Say | BlockKind::Write => {}
     }
     if b.kind.is_question() {
+        v["question"] = json!(b.question);
         // Not the right answer: the teacher may want to ask again another way.
         v["answer"] = json!(
             answer.map(|a| json!({"given": a.given, "correct": a.correct, "reply": a.reply}))
@@ -67,7 +68,7 @@ fn block_view(b: &Block, seed: u64, answer: Option<&Answer>) -> Value {
     v
 }
 
-fn turn_view(t: &Turn, builds: &[db::Build], last: bool) -> Option<Value> {
+fn turn_view(t: &Turn, builds: &[db::Build], last: bool, question: bool) -> Option<Value> {
     if !t.kid_can_see() {
         return None;
     }
@@ -91,7 +92,7 @@ fn turn_view(t: &Turn, builds: &[db::Build], last: bool) -> Option<Value> {
         } => json!({
             "type": "lesson",
             "blocks": lesson.blocks.iter().map(|b| block_view(b, t.id as u64, answer.as_ref())).collect::<Vec<_>>(),
-            "open": last && answer.is_none() && lesson.blocks.last().is_some_and(|b| b.kind.is_question()),
+            "open": question,
             "demo": demo.and_then(find).map(|b| json!({"id": b.id, "status": b.status, "summary": b.summary})),
             "build": build,
         }),
@@ -108,6 +109,7 @@ fn course_view(c: &rusqlite::Connection, id: i64, p: &Course) -> Api<Value> {
         .iter()
         .rfind(|t| t.kid_can_see() && t.event.who() == "teacher")
         .map(|t| t.id);
+    let question = teacher::open_question(&turns).map(|t| t.id);
     let steps: Vec<_> = p
         .steps
         .iter()
@@ -122,7 +124,7 @@ fn course_view(c: &rusqlite::Connection, id: i64, p: &Course) -> Api<Value> {
         "current": p.current,
         "finished": p.finished(),
         "version": p.version,
-        "turns": turns.iter().filter_map(|t| turn_view(t, &builds, Some(t.id) == last)).collect::<Vec<_>>(),
+        "turns": turns.iter().filter_map(|t| turn_view(t, &builds, Some(t.id) == last, Some(t.id) == question)).collect::<Vec<_>>(),
         "thinking": teacher::waiting(&turns),
         // What's being written or tested for the project itself.
         "making": builds.iter()
@@ -254,19 +256,14 @@ async fn answer(
         need_turns_left(c, kid)?;
         let gone = || ApiError::new(StatusCode::CONFLICT, "That question isn't open any more.");
         let (id, mut course) = db::need_course(c, kid)?;
-        let mut last = db::turns(c, id)?
-            .into_iter()
-            .rfind(|t| t.kid_can_see() && t.event.who() == "teacher")
+        let mut last = teacher::open_question(&db::turns(c, id)?)
             .filter(|t| t.id == b.turn)
+            .cloned()
             .ok_or_else(gone)?;
         let Event::Lesson { lesson, answer, .. } = &mut last.event else {
             return Err(gone());
         };
-        let question = lesson
-            .blocks
-            .last()
-            .filter(|q| q.kind.is_question() && answer.is_none())
-            .ok_or_else(gone)?;
+        let question = lesson.blocks.last().ok_or_else(gone)?;
         let given = question.answer(last.id as u64, &b.picks, &b.text)?;
         course.answered(lesson.working_on, question, given.correct);
         let event = Event::Answered {

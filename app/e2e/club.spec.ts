@@ -41,6 +41,7 @@ async function noSidewaysScroll(p: Page) {
 }
 async function firstPiece(p: Page) {
   await p.getByRole('button', { name: /^It checks/ }).click()
+  await p.getByRole('button', { name: 'else', exact: true }).click()
   await p.getByRole('button', { name: 'Ice blasts' }).click()
 }
 
@@ -57,12 +58,24 @@ test('a child goes from an idea to a finished game', async ({ browser, request }
   await expect(kid.getByText('Earn it by learning: Making choices')).toBeVisible()
   await shot(kid, '2-lesson')
 
+  // Nothing to see yet, so the lesson has all the space.
+  await expect(kid.getByLabel('My project', { exact: true })).toHaveCount(0)
+  await expect(kid.getByText('What if…')).toBeVisible()
+
+  // They can ask for help and still answer afterwards.
+  await kid.getByRole('button', { name: 'Show me an example' }).click()
+  await expect(kid.getByText('Of course. Here it is again')).toBeVisible()
+  await shot(kid, '2b-help')
+  await kid.getByRole('button', { name: 'Back to the question' }).click()
+  await expect(kid.getByRole('button', { name: 'It guesses' })).toBeInViewport()
+
   // Asking for it doesn't get it. A wrong answer gets another explanation.
   await send(kid, 'just build it please')
   await expect(kid.getByText("It's waiting for you")).toBeVisible()
   await kid.getByRole('button', { name: 'It guesses', disabled: false }).click()
   await expect(kid.getByText("Computers don't guess")).toBeVisible()
   await kid.getByRole('button', { name: /^It checks/, disabled: false }).click()
+  await kid.getByRole('button', { name: 'else', exact: true }).click()
   await kid.getByRole('button', { name: 'Ice blasts' }).click()
 
   // The code is written in front of them, tested, then handed over.
@@ -83,6 +96,14 @@ test('a child goes from an idea to a finished game', async ({ browser, request }
   // Second piece, by putting things in order.
   for (const t of ['Check that', 'Take 1 away', 'Show the spell']) await kid.getByRole('button', { name: t }).click()
   await kid.getByRole('button', { name: 'Check it' }).click()
+  // Answering puts the project away again.
+  await expect(kid.getByLabel('My project', { exact: true })).toBeHidden()
+  await shot(kid, '6b-learning-again')
+  await kid.getByRole('button', { name: 'Show my project' }).click()
+  await kid.getByRole('button', { name: 'Play', exact: true }).click()
+  await expect(game(kid).getByRole('button', { name: 'Knight' })).toBeVisible()
+  await kid.getByRole('button', { name: 'Hide my project' }).click()
+  await kid.getByRole('button', { name: '3', exact: true }).click()
   await kid.getByRole('button', { name: 'Try it out' }).click()
   await game(kid).getByRole('button', { name: 'Wizard' }).click()
   await game(kid).getByRole('button', { name: 'Attack!' }).click()
@@ -92,6 +113,7 @@ test('a child goes from an idea to a finished game', async ({ browser, request }
   await shot(kid, '7-match')
   for (const t of ['6 monsters', 'a huge crowd', 'no monsters']) await kid.getByRole('button', { name: t }).click()
   await kid.getByRole('button', { name: 'Check it' }).click()
+  await kid.getByRole('button', { name: 'The 6 becomes 10' }).click()
   await kid.getByRole('button', { name: 'Try it out' }).click()
   await expect(kid.getByText("That's the whole game")).toBeVisible()
   await send(kid, 'Can you change the glow to blue?')
@@ -107,6 +129,7 @@ test('a child goes from an idea to a finished game', async ({ browser, request }
   // It's all still there after a reload, and another project can start.
   await kid.reload()
   await expect(path(kid, 2)).toContainText('Built')
+  await expect(kid.getByRole('button', { name: 'Show my project' })).toBeVisible()
   await kid.getByLabel('Project', { exact: true }).selectOption('new')
   await expect(kid.getByRole('heading', { name: 'What do you want to make next?' })).toBeVisible()
   await brief(kid)
@@ -167,8 +190,7 @@ test('on a phone the lesson and the project take turns', async ({ browser, reque
   await expect(kid.getByText('Let\'s make it!')).toBeInViewport()
   await noSidewaysScroll(kid)
   await shot(kid, 'p2-lesson')
-  await kid.getByRole('button', { name: 'My project' }).click()
-  await kid.getByRole('button', { name: 'Go to the lesson' }).click()
+  await expect(kid.getByRole('button', { name: 'My project' })).toHaveCount(0)
   const pages = await kid.evaluate(() => history.length)
   await firstPiece(kid)
   // It switches by itself to watch the build.
@@ -182,6 +204,7 @@ test('on a phone the lesson and the project take turns', async ({ browser, reque
   await shot(kid, 'p4-play')
   await noSidewaysScroll(kid)
   await kid.getByRole('button', { name: /Lesson/ }).click()
+  await expect(kid.getByText("It's ready!")).toBeInViewport()
   await shot(kid, 'p5-next')
 
   // With nothing unsent, logging out doesn't ask.

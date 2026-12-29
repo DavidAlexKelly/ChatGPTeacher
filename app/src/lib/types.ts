@@ -1,8 +1,9 @@
 export type StepState = 'todo' | 'learning' | 'understood' | 'built'
 export type BlockKind = 'say' | 'choose' | 'order' | 'match' | 'write' | 'code' | 'demo'
 export interface Answer { given: string[]; correct: boolean | null; reply: string }
+export type QuestionType = 'none' | 'words' | 'data_type' | 'predict' | 'gap' | 'bug' | 'order' | 'effect' | 'scenario' | 'explain' | 'decision'
 export interface Block {
-  kind: BlockKind; text: string
+  kind: BlockKind; text: string; question?: QuestionType
   /** Shuffled by the server. */
   options?: string[]; left?: string[]; decision?: boolean
   lines?: { code: string; note: string }[]

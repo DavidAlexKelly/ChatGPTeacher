@@ -183,8 +183,9 @@ impl Model for Claude {
         ];
         messages.push(BetaMessageParam::user(blocks));
         let system = format!(
-            "{}\n\n{}",
+            "{}\n\n{}\n\n{}",
             self.skills.text("teacher"),
+            self.skills.text("questions"),
             self.skills.text("teacher-format")
         );
         let reply = self

@@ -5,7 +5,8 @@
 use super::*;
 use crate::db::Event;
 use club_core::course::{
-    Block, BlockKind, Choice, CodeLine, MemoryKind, NewMemory, PlanStep, StepState,
+    Block, BlockKind, Choice, CodeLine, Course, MemoryKind, NewMemory, PlanStep, QuestionType,
+    RIGHT_NEEDED, StepState,
 };
 use std::time::Duration;
 
@@ -26,6 +27,7 @@ fn block(kind: BlockKind, text: &str) -> Block {
     Block {
         kind,
         text: text.into(),
+        question: QuestionType::None,
         options: vec![],
         lines: vec![],
     }
@@ -34,8 +36,9 @@ fn say(text: &str) -> Block {
     block(BlockKind::Say, text)
 }
 /// `right` is the number of the correct option. Anything else means there isn't one.
-fn choose(text: &str, right: usize, options: &[(&str, &str)]) -> Block {
+fn choose(question: QuestionType, text: &str, right: usize, options: &[(&str, &str)]) -> Block {
     Block {
+        question,
         options: options
             .iter()
             .enumerate()
@@ -63,53 +66,41 @@ fn code(title: &str, lines: &[(&str, &str)]) -> Block {
 }
 const DECISION: usize = 99;
 
-/// The lesson and question for each step.
+/// Explains each step's idea, using their game.
 fn teach_step(step: u32) -> Vec<Block> {
     match step {
         1 => vec![
             say(
-                "In your game, players could pick a knight or a wizard. The computer can't see who they tapped. It can only check things that are true or false.",
+                "First idea: making choices. The computer can't see who the player tapped. It can only check things that are true or false, then do one thing or another. That's called if and else.",
             ),
-            choose(
-                "The player taps the wizard. How could the computer know which hero to show?",
-                1,
+            code(
+                "Choosing a hero",
                 &[
-                    (
-                        "It shows both and lets the player ignore one",
-                        "That would look odd! The game needs to pick one. What could it check first?",
-                    ),
-                    (
-                        "It checks: is the choice \"knight\"? If not, show the wizard",
-                        "Check something, then do one thing or the other.",
-                    ),
-                    (
-                        "It guesses",
-                        "Computers don't guess unless we tell them to. What could it check instead?",
-                    ),
+                    ("if (hero === \"knight\") {", "is this true?"),
+                    ("  show(\"🛡️\")", "yes: do this"),
+                    ("} else {", "otherwise"),
+                    ("  show(\"🧙\")", "do this instead"),
+                    ("}", ""),
                 ],
+            ),
+            say(
+                "Say the player taps the knight. The check is true, so the shield shows and the computer skips the else part.",
             ),
         ],
         2 => vec![
             say(
-                "Next: magic. The wizard shouldn't be able to cast for ever. The game has to remember how much magic is left, and change it after each spell. A named box that remembers a value is called a variable.",
+                "Next: magic. The wizard shouldn't be able to cast for ever, so the game has to remember how much magic is left. A named box that remembers a value is called a variable.",
             ),
-            Block {
-                options: [
-                    "Check that magicLeft is more than 0",
-                    "Take 1 away from magicLeft",
-                    "Show the spell flying",
-                ]
-                .iter()
-                .map(|t| Choice {
-                    text: (*t).into(),
-                    ..Default::default()
-                })
-                .collect(),
-                ..block(
-                    BlockKind::Order,
-                    "The wizard casts a spell. Put what the game does in order.",
-                )
-            },
+            code(
+                "Remembering the magic",
+                &[
+                    ("let magicLeft = 5", "make the box, with 5 in it"),
+                    ("magicLeft = magicLeft - 1", "take what's in it, less 1"),
+                ],
+            ),
+            say(
+                "After one spell the box holds 4. The game looks in the box before each spell, to see if there's any left.",
+            ),
         ],
         _ => vec![
             say(
@@ -126,26 +117,128 @@ fn teach_step(step: u32) -> Vec<Block> {
                     ("}", ""),
                 ],
             ),
-            Block {
-                options: [
-                    ("number < 6", "6 monsters"),
-                    ("number < 100", "a huge crowd"),
-                    ("number < 0", "no monsters at all"),
-                ]
-                .iter()
-                .map(|(t, p)| Choice {
-                    text: (*t).into(),
-                    pair: (*p).into(),
-                    ..Default::default()
-                })
-                .collect(),
-                ..block(
-                    BlockKind::Match,
-                    "Match each check to what appears on screen.",
-                )
-            },
+            say(
+                "The middle part, number < 6, is the check. While it's true, the loop goes round again.",
+            ),
         ],
     }
+}
+
+/// Each step's questions. The second comes once the first is right.
+fn ask(step: u32, right: u32) -> Vec<Block> {
+    use QuestionType::*;
+    let options = |all: &[(&str, &str)]| {
+        all.iter()
+            .map(|(t, p)| Choice {
+                text: (*t).into(),
+                pair: (*p).into(),
+                ..Default::default()
+            })
+            .collect()
+    };
+    match (step, right) {
+        (1, 0) => vec![choose(
+            Scenario,
+            "The player taps the wizard. How does the computer know which hero to show?",
+            1,
+            &[
+                (
+                    "It shows both and lets the player ignore one",
+                    "That would look odd! The game needs to pick one. What could it check first?",
+                ),
+                (
+                    "It checks: is the choice \"knight\"? If not, show the wizard",
+                    "Check something, then do one thing or the other.",
+                ),
+                (
+                    "It guesses",
+                    "Computers don't guess unless we tell them to. What could it check instead?",
+                ),
+            ],
+        )],
+        (1, _) => vec![
+            code(
+                "Is there enough magic?",
+                &[
+                    ("if (magic > 0) {", ""),
+                    ("  castSpell()", ""),
+                    ("} ____ {", "something's missing"),
+                    ("  say(\"No magic left!\")", ""),
+                    ("}", ""),
+                ],
+            ),
+            choose(
+                Gap,
+                "Which word goes in the gap?",
+                0,
+                &[
+                    ("else", "Same idea, new place."),
+                    (
+                        "again",
+                        "We don't want to do it twice. What do we want when the check isn't true?",
+                    ),
+                    (
+                        "stop",
+                        "Close, but we still want the message. Which word means \"otherwise\"?",
+                    ),
+                ],
+            ),
+        ],
+        (2, 0) => vec![Block {
+            question: Order,
+            options: options(&[
+                ("Check that magicLeft is more than 0", ""),
+                ("Take 1 away from magicLeft", ""),
+                ("Show the spell flying", ""),
+            ]),
+            ..block(
+                BlockKind::Order,
+                "The wizard casts a spell. Put what the game does in order.",
+            )
+        }],
+        (2, _) => vec![choose(
+            Predict,
+            "magicLeft starts at 5 and the wizard casts two spells. What's in the box now?",
+            1,
+            &[
+                (
+                    "5",
+                    "The box changes each time. What does one spell do to it?",
+                ),
+                ("3", "5, then 4, then 3."),
+                ("2", "That's how many spells were cast. How many are left?"),
+            ],
+        )],
+        (_, 0) => vec![Block {
+            question: Effect,
+            options: options(&[
+                ("number < 6", "6 monsters"),
+                ("number < 100", "a huge crowd"),
+                ("number < 0", "no monsters at all"),
+            ]),
+            ..block(
+                BlockKind::Match,
+                "Match each check to what appears on screen.",
+            )
+        }],
+        _ => vec![choose(
+            Effect,
+            "You want exactly 10 monsters. What do you change?",
+            0,
+            &[
+                ("The 6 becomes 10", "One number, four more monsters."),
+                (
+                    "Write makeMonster() four more times",
+                    "Each time round would make five! Which number says how many times?",
+                ),
+            ],
+        )],
+    }
+}
+
+/// How many they've got right on a step, for picking the next question.
+fn right(course: &Course, step: u32) -> u32 {
+    course.step(step).map_or(0, |s| s.right())
 }
 
 fn plan() -> Vec<PlanStep> {
@@ -254,6 +347,7 @@ fn next_lesson(job: &TeachJob) -> Lesson {
             match open {
                 Some(s) => {
                     blocks.extend(teach_step(s.id));
+                    blocks.extend(ask(s.id, 0));
                     lesson(s.id, blocks)
                 }
                 None => {
@@ -275,7 +369,7 @@ fn next_lesson(job: &TeachJob) -> Lesson {
             let mut blocks = vec![say(
                 "Not quite, and that's useful to know. Think about what the game has to find out before it can do anything.",
             )];
-            blocks.extend(teach_step(on).pop());
+            blocks.extend(ask(on, right(course, on)));
             Lesson {
                 remember: vec![NewMemory {
                     kind: MemoryKind::Struggles,
@@ -283,6 +377,11 @@ fn next_lesson(job: &TeachJob) -> Lesson {
                 }],
                 ..lesson(on, blocks)
             }
+        }
+        Some(Event::Answered { .. }) if right(course, on) < RIGHT_NEEDED => {
+            let mut blocks = vec![say("Exactly. One more, a bit different.")];
+            blocks.extend(ask(on, right(course, on)));
+            lesson(on, blocks)
         }
         Some(Event::Answered { decision, .. }) if *decision || on != 1 || power.is_some() => {
             Lesson {
@@ -303,9 +402,10 @@ fn next_lesson(job: &TeachJob) -> Lesson {
             on,
             vec![
                 say(
-                    "Exactly. That's called if and else: if something is true do this, or else do that. Before I build it, one thing is up to you.",
+                    "You've got it: if something is true do this, or else do that. Before I build it, one thing is up to you.",
                 ),
                 choose(
+                    QuestionType::Decision,
                     "What should your wizard cast?",
                     DECISION,
                     &[("Fireballs", "Hot choice!"), ("Ice blasts", "Cool choice!")],
@@ -334,32 +434,32 @@ fn next_lesson(job: &TeachJob) -> Lesson {
                     )
                 };
             }
-            let mut blocks = if wants(&["just build", "build it", "just make", "skip"])
+            let blocks = if wants(&["just build", "build it", "just make", "skip"])
                 && open.is_some()
             {
                 vec![say(
                     "It's waiting for you, and it's good! Show me you've got the idea behind it, and I'll build it.",
                 )]
+            } else if wants(&["example", "different way", "more about"]) {
+                let mut more = vec![say(
+                    "Of course. Here it is again, with the code. The real AI would explain it a new way.",
+                )];
+                more.extend(teach_step(on).into_iter().skip(1));
+                more
             } else {
                 vec![say(
                     "These replies are scripted, so I can't really answer that. With the real AI, this is where your teacher would.",
                 )]
             };
-            match open {
-                Some(s) => {
-                    if s.state != StepState::Understood {
-                        blocks.extend(teach_step(s.id).pop());
-                    }
-                    lesson(s.id, blocks)
-                }
-                None => lesson(on, blocks),
-            }
+            // Their question is still open, so there's no need to ask it again.
+            lesson(open.map_or(on, |s| s.id), blocks)
         }
         _ => {
             let mut blocks = vec![say(
                 "Let's make it! This is a scripted demo, so whatever you asked for, we'll build a game about a knight and a wizard. Your path is at the top.",
             )];
             blocks.extend(teach_step(1));
+            blocks.extend(ask(1, 0));
             Lesson {
                 title: "Knight or Wizard".into(),
                 plan: plan(),

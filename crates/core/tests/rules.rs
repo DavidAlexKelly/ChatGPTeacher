@@ -22,9 +22,27 @@ fn block(kind: BlockKind) -> Block {
     Block {
         kind,
         text: "Some words here".into(),
+        question: match kind {
+            BlockKind::Choose => QuestionType::Predict,
+            BlockKind::Order => QuestionType::Order,
+            BlockKind::Match => QuestionType::Words,
+            BlockKind::Write => QuestionType::Explain,
+            _ => QuestionType::None,
+        },
         options: vec![],
         lines: vec![],
     }
+}
+/// Enough teaching to be allowed to ask, then the question.
+fn asks(q: Block) -> Vec<Block> {
+    let code = Block {
+        lines: vec![CodeLine {
+            code: "x".into(),
+            note: String::new(),
+        }],
+        ..block(BlockKind::Code)
+    };
+    vec![block(BlockKind::Say), code, block(BlockKind::Say), q]
 }
 fn option(text: &str, pair: &str, correct: bool) -> Choice {
     Choice {
@@ -76,6 +94,12 @@ fn build(on: u32) -> Lesson {
         ..lesson(on)
     }
 }
+/// Enough right answers to count as understanding.
+fn learned(c: &mut Course, step: u32) {
+    for _ in 0..RIGHT_NEEDED {
+        c.answered(step, &choose(0), Some(true));
+    }
+}
 /// `apply` on a copy, the way the server does it.
 fn attempt(c: &Course, l: &Lesson) -> Result<Build, RuleError> {
     c.clone().apply(l)
@@ -98,6 +122,9 @@ fn no_build_before_an_answer_and_understanding() {
     assert!(attempt(&c, &build(1)).is_err());
     c.answered(1, &choose(0), Some(true));
     assert!(attempt(&c, &asks_nicely).is_err());
+    // One right answer could be a guess.
+    assert!(attempt(&c, &build(1)).unwrap_err().0.contains("2 right"));
+    c.answered(1, &choose(0), Some(true));
     assert_eq!(c.apply(&build(1)), Ok(Build::Reward(1)));
     assert_eq!(c.step(1).unwrap().evidence, "said why");
 }
@@ -106,13 +133,79 @@ fn no_build_before_an_answer_and_understanding() {
 fn an_answer_about_one_idea_does_not_unlock_another() {
     let mut c = course();
     c.answered(1, &choose(0), Some(true));
+    c.answered(1, &choose(0), Some(true));
     assert!(attempt(&c, &build(2)).is_err());
+}
+
+#[test]
+fn teaching_comes_before_questions_and_tapping_before_writing() {
+    let mut c = course();
+    let with = |blocks| Lesson {
+        blocks,
+        ..lesson(1)
+    };
+    let write = || block(BlockKind::Write);
+    // Straight into a question, or without showing anything.
+    let say = || block(BlockKind::Say);
+    for early in [vec![say(), choose(0)], vec![say(), say(), say(), choose(0)]] {
+        let why = attempt(&c, &with(early)).unwrap_err().0;
+        assert!(why.contains("before you ask"), "{why}");
+    }
+    let why = attempt(&c, &with(asks(write()))).unwrap_err().0;
+    assert!(why.contains("too early"), "{why}");
+    // A choice of theirs can come at any time.
+    let mut theirs = choose(9);
+    theirs.question = QuestionType::Decision;
+    assert!(attempt(&c, &with(vec![theirs])).is_ok());
+    // Taught in one reply, asked in the next.
+    c.apply(&with(asks(choose(0))[..3].to_vec())).unwrap();
+    assert!(attempt(&c, &with(vec![choose(0)])).is_ok());
+    c.answered(1, &choose(0), Some(true));
+    c.answered(1, &choose(0), Some(false));
+    assert!(attempt(&c, &with(vec![write()])).is_err());
+    c.answered(1, &choose(0), Some(true));
+    assert!(attempt(&c, &with(vec![write()])).is_ok());
+    // The next idea needs teaching too.
+    let next = Lesson {
+        blocks: vec![choose(0)],
+        ..lesson(2)
+    };
+    assert!(attempt(&c, &next).is_err());
+}
+
+#[test]
+fn a_question_is_short_single_and_of_a_type_that_fits() {
+    let c = course();
+    let ok = |q: Block| {
+        attempt(
+            &c,
+            &Lesson {
+                blocks: asks(q),
+                ..lesson(1)
+            },
+        )
+        .is_ok()
+    };
+    let with = |text: &str, question| Block {
+        text: text.into(),
+        question,
+        ..choose(0)
+    };
+    assert!(ok(with("What shows?", QuestionType::Predict)));
+    assert!(!ok(with("What shows?", QuestionType::None)));
+    assert!(!ok(with("What shows?", QuestionType::Explain)));
+    assert!(
+        !ok(with("What shows?", QuestionType::Decision)),
+        "one is marked right"
+    );
+    assert!(!ok(with("What shows? And why?", QuestionType::Predict)));
+    assert!(!ok(with(&"word ".repeat(46), QuestionType::Predict)));
 }
 
 #[test]
 fn built_pieces_can_change_while_the_next_stays_locked() {
     let mut c = course();
-    c.answered(1, &choose(0), Some(true));
+    learned(&mut c, 1);
     c.apply(&build(1)).unwrap();
     c.built(1, 7);
     assert_eq!(c.version, Some(7));
@@ -127,7 +220,7 @@ fn built_pieces_can_change_while_the_next_stays_locked() {
 #[test]
 fn one_build_at_a_time_and_a_failed_one_can_be_tried_again() {
     let mut c = course();
-    c.answered(1, &choose(0), Some(true));
+    learned(&mut c, 1);
     c.apply(&build(1)).unwrap();
     assert!(attempt(&c, &build(1)).unwrap_err().0.contains("finished"));
     c.build_failed();
@@ -138,7 +231,7 @@ fn one_build_at_a_time_and_a_failed_one_can_be_tried_again() {
 #[test]
 fn replanning_keeps_what_was_earned() {
     let mut c = course();
-    c.answered(1, &choose(0), Some(true));
+    learned(&mut c, 1);
     c.apply(&build(1)).unwrap();
     // The plan changes while the piece is still being built.
     c.apply(&Lesson {
@@ -158,7 +251,7 @@ fn replanning_keeps_what_was_earned() {
     .unwrap();
     assert_eq!(ids(&c), [1, 3, 2, 4]);
     assert_eq!(c.step(3).unwrap().answers, 1, "same idea keeps progress");
-    c.answered(2, &choose(0), Some(true));
+    learned(&mut c, 2);
     c.apply(&Lesson {
         plan: vec![step(2, "maps")],
         ..lesson(2)
@@ -172,7 +265,7 @@ fn replanning_keeps_what_was_earned() {
 fn finishing_out_of_order_does_not_change_what_a_number_means() {
     let mut c = course();
     c.apply(&lesson(2)).unwrap();
-    c.answered(2, &choose(0), Some(true));
+    learned(&mut c, 2);
     c.apply(&build(2)).unwrap();
     c.built(2, 1);
     c.apply(&lesson(1)).unwrap();
@@ -235,7 +328,7 @@ fn badly_formed_blocks_are_refused() {
         assert!(attempt(&c, &l).is_err(), "{:?}", l.blocks);
     }
     let good = Lesson {
-        blocks: vec![say(), choose(0)],
+        blocks: asks(choose(0)),
         ..lesson(1)
     };
     assert!(attempt(&c, &good).is_ok());

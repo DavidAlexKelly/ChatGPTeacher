@@ -28,6 +28,7 @@ async function fake(page: Page, html: string, mode: 'test' | 'play') {
     localStorage.setItem('club:role', 'kid')
   })
   await page.goto('/')
+  if (mode === 'play') await page.getByRole('button', { name: 'Show my project' }).click()
   return mode === 'test' ? errors : []
 }
 

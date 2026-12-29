@@ -9,7 +9,7 @@
   import Source from './Source.svelte'
   import Writing from './Writing.svelte'
 
-  let { c, onlearn }: { c: Course; onlearn: () => void } = $props()
+  let { c }: { c: Course } = $props()
   let tab = $state<'play' | 'code' | 'saves' | 'watch'>('play')
   let html = $state('')
   let loaded = $state(0)
@@ -22,7 +22,6 @@
   const low = (t: string) => (/^.[a-z ]/.test(t) ? t[0].toLowerCase() + t.slice(1) : t)
   let save = $derived(c.saves.find((s) => s.id === c.version))
   let step = $derived(c.steps.find((s) => s.id === save?.step))
-  let current = $derived(c.steps.find((s) => s.id === c.current))
 
   $effect(() => {
     const id = c.version
@@ -86,17 +85,8 @@
           <button class="sun" autofocus onclick={() => { won = null; runs++ }}>Try it out</button>
         </div>
       {/if}
-    {:else if c.version}
-      <p class="empty" role="status">Opening your project…</p>
     {:else}
-      <div class="empty">
-        <div class="box" aria-hidden="true">🎁</div>
-        {#if current}
-          <h2>{current.piece}</h2>
-          <p>appears here when you've got the hang of <strong>{low(current.concept)}</strong>.</p>
-          <button class="to-lesson" onclick={onlearn}>Go to the lesson</button>
-        {:else}<p>Your project appears here, piece by piece.</p>{/if}
-      </div>
+      <p class="empty" role="status">Opening your project…</p>
     {/if}
   </div>
   {#if broke && tab === 'play' && !won}
@@ -115,9 +105,6 @@
   .saves li { background: var(--card); display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: space-between; }
   .saves li.on { box-shadow: inset 0 0 0 2px var(--leaf); }
   .empty { height: 100%; display: grid; place-content: center; justify-items: center; text-align: center; gap: 0.5rem; padding: 1.5rem; }
-  .box { font-size: 4.5rem; animation: wiggle 5s infinite; }
-  @keyframes wiggle { 0%, 88%, 100% { transform: none; } 91%, 96% { transform: rotate(-7deg); } 94% { transform: rotate(7deg); } }
-  .to-lesson { display: none; margin-top: 0.75rem; }
   .won { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 0.6rem; text-align: center; padding: 1.5rem; background: var(--ink); color: #fff; animation: open 0.35s ease-out; }
   .won h2 { font-size: 1.9rem; line-height: 1.15; text-wrap: balance; }
   .won button { margin-top: 0.75rem; color: var(--ink); font-size: 1.1rem; }
@@ -125,6 +112,5 @@
   .stars i { position: absolute; font-style: normal; animation: fly 1.3s var(--d) ease-out both; }
   @keyframes fly { from { transform: rotate(var(--a)) translateX(0) scale(0.2); opacity: 1; } to { transform: rotate(var(--a)) translateX(min(45vw, 22rem)) scale(1.2); opacity: 0; } }
   @keyframes open { from { opacity: 0; transform: scale(0.94); } }
-  @media (max-width: 860px) { .to-lesson { display: inline-block; } }
   @media (prefers-reduced-motion: reduce) { .stars { display: none; } }
 </style>

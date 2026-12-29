@@ -9,6 +9,7 @@ macro_rules! built_in {
 const BUILT_IN: &[(&str, &str)] = built_in![
     "teacher",
     "teacher-format",
+    "questions",
     "builder",
     "checker",
     "build-checker",

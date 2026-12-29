@@ -13,7 +13,7 @@ use crate::{
 };
 use axum::http::StatusCode;
 use club_core::{
-    course::{BlockKind, Build, Course, Experience, Lesson, MemoryKind, StepState},
+    course::{BlockKind, Build, Course, Experience, Lesson, MemoryKind, RIGHT_NEEDED, StepState},
     safety,
 };
 use rusqlite::Connection;
@@ -137,6 +137,27 @@ fn unseen(turns: &[Turn]) -> Option<i64> {
         .max()
         .unwrap_or(0);
     (last > seen).then_some(last)
+}
+
+/// The question the child can still answer. Asking about something else on the
+/// way doesn't close it. A newer question, a build or a new step does.
+pub fn open_question(turns: &[Turn]) -> Option<&Turn> {
+    let mut step = None;
+    for t in turns.iter().rev().filter(|t| t.kid_can_see()) {
+        let Event::Lesson { lesson, answer, .. } = &t.event else {
+            continue;
+        };
+        if *step.get_or_insert(lesson.working_on) != lesson.working_on {
+            return None;
+        }
+        if lesson.blocks.last().is_some_and(|b| b.kind.is_question()) {
+            return answer.is_none().then_some(t);
+        }
+        if !lesson.build.is_empty() {
+            return None;
+        }
+    }
+    None
 }
 
 /// True while the child is waiting for the teacher.
@@ -564,17 +585,49 @@ fn teach_job(
             format!("Step {} is built and can be changed.", s.id)
         }
         (_, Some(s)) if s.state == StepState::Understood => format!("Step {} can be built.", s.id),
-        (_, Some(s)) if s.answers > 0 => format!(
+        (_, Some(s)) if s.right() >= RIGHT_NEEDED => format!(
             "Step {} can be built as soon as you judge that they understand it.",
             s.id
         ),
         (_, Some(s)) => format!(
-            "Step {} is locked. They haven't answered a question about it yet.",
-            s.id
+            "Step {} is locked. They have {} of the {RIGHT_NEEDED} right answers it needs.{}",
+            s.id,
+            s.right(),
+            if s.taught || s.answers > 0 {
+                ""
+            } else {
+                " You haven't taught its concept yet, so do that first."
+            }
         ),
         _ => "Nothing can be built yet.".into(),
     };
     d.push_str(&format!("<building>{building}</building>\n"));
+    if let Some(Event::Lesson { lesson, .. }) = open_question(&turns).map(|t| &t.event)
+        && let Some(q) = lesson.blocks.last()
+    {
+        d.push_str(&format!(
+            "<question_still_open>{}</question_still_open>\n",
+            esc(&q.text)
+        ));
+    }
+    // So they can be varied.
+    let asked: Vec<String> = turns
+        .iter()
+        .filter(|t| t.status == "shown")
+        .filter_map(|t| match &t.event {
+            Event::Lesson { lesson, .. } if Some(lesson.working_on) == course.current => {
+                lesson.blocks.last().filter(|b| b.kind.is_question())
+            }
+            _ => None,
+        })
+        .filter_map(|b| Some(serde_json::to_value(b.question).ok()?.as_str()?.to_string()))
+        .collect();
+    if !asked.is_empty() {
+        d.push_str(&format!(
+            "<question_types_used_on_this_step>{}</question_types_used_on_this_step>\n",
+            asked.join(", ")
+        ));
+    }
     let builds = db::builds(c, course_id)?;
     if let Some(b) = builds
         .iter()

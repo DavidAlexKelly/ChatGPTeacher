@@ -53,7 +53,9 @@ Don't bring these back:
 
 ### Fixed rules, enforced by code and not by the prompt
 
-- **Learn first, then build.** No build until the child has answered at least one question on the concept and the AI has judged that they understand it. Asking nicely doesn't skip it. Changes to something already built are allowed.
+- **Teach before asking.** No question on a concept until it has been explained and shown in at least three blocks, one of them code or a demo. No written answers until two are right.
+- **Known question types.** Every question is one of the types in `skills/questions.md`, filled in with the child's project.
+- **Learn first, then build.** No build until the child has got two questions on the concept right and the AI has judged that they understand it. Asking nicely doesn't skip it. Changes to something already built are allowed.
 - **It has to work.** The app test-runs everything the AI builds before the child sees it. Errors go back to the AI to fix.
 - **Nothing gets lost.** Every build is a save point.
 - **Computer science only.**
