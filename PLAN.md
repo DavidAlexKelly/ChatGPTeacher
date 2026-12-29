@@ -1,168 +1,200 @@
-# Learning Club app: build plan
+# Learning Club: plan for version 2
 
-Status: phases 1 to 5 are built. Phases 6 to 8 are next. See [README.md](README.md) to run it.
+Status: draft for approval. The code in this repo is still version 1, an eight-stage study journal. This plan replaces it.
 
 ## 1. Goal
 
-An app for an after-school club that teaches kids how to learn. Each kid picks a topic and takes it through eight stages. The AI coaches, code enforces the rules, and a person judges whether the kid really understands.
+A child picks something they want to make in computer science. An AI teacher plans the whole project with them, then teaches them everything they need while they build it.
 
-**The prototype is done when** several kids can work at once on separate devices, each can go from stage 1 to stage 8, and a mentor can see, approve and override everything.
+- **The child directs it.** They choose the project, agree the roadmap, and can change direction at any time.
+- **Everything is taught through their project.** A lesson on events is about *their* map or *their* game.
+- **The child writes the parts that matter.** The AI shows, asks, checks and supplies the boring setup.
+- **The AI is tightly controlled.** It fills in fixed lesson blocks. It doesn't get a blank chat window.
 
-**Assumptions**
+Assumed age: 11 to 14, with no coding experience needed.
 
-- Ages 10 to 13, 6 to 10 kids, one or two mentors
-- Internet access during sessions
-- English only
+## 2. What children can make
 
-**Principles**
+Any computer science project is welcome. What varies is how much the app can run and check by itself. It does that through **workshops**:
 
-1. The process is the curriculum. The topic is the vehicle.
-2. The AI does less over time.
-3. Code enforces rules. Prompts only shape tone and behavior.
-4. The AI never unlocks a stage. Mastery is proven live, with the AI off.
-
-## 2. Architecture
-
-```
- Tauri app (kid or mentor)              Rust server
- iPad, Android, Windows,     HTTPS      - logins and roles
- Mac, Linux                 <------>    - stage engine and gates
- - screens                              - AI pipeline and safety checks
- - saved drafts                         - SQLite database
- - login token                          - API key
-                                              |
-                                              v
-                                        Claude API
-```
-
-The app never holds the API key, talks to the AI or decides a gate. A kid who modifies the app still can't skip a stage.
-
-| Part | Choice | Why |
+| Workshop | Good for | How it runs |
 |---|---|---|
-| App wrapper | Tauri 2 (stable; version 3 is still alpha) | One codebase for tablets and computers, small download |
-| Screens | Svelte 5, TypeScript, plain CSS | Fast on weak hardware, easy to style |
-| Server | Rust with Axum | Light, fast, strict types for the rules |
-| Database | SQLite | One file, simple to back up and delete |
-| AI | Official Anthropic Rust SDK | Built-in mock for tests. It is in beta, so pin the version |
-| Live updates | Server-sent events | Simple one-way updates for the mentor view |
+| Web | Sites, apps, interactive maps, React | Live preview inside the app |
+| Games | 2D games | Same preview, plus a game library |
+| Python | Simulations, algorithms, data, simple AI, code-breaking | Python running inside the app |
+| Network lab | How the internet works, routing, protocols, defending a network | Pretend devices and cables, with packets the child can watch |
 
-### Project layout
+A project can use several. A multiplayer game might use Games and the Network lab.
 
-```
-crates/core/      stage engine, gates, hint ladder, scoring (no network or database)
-crates/server/    API, logins, database, AI pipeline
-app/              Svelte screens
-app/src-tauri/    Tauri wrapper
-skills/           one plain-text file per AI skill
-```
+**When an idea is too big or doesn't fit,** the teacher doesn't refuse. It asks what the child cares about most and offers a first version that gets there. Someone who wants to make the next Minecraft might start with a small block world they can dig in.
 
-`core` has no outside dependencies on the network or database, so every rule can be tested quickly and in isolation.
+**When a project needs outside tools,** such as Unity, Roblox Studio or a circuit board, the teacher says plainly that it can't check that work. The child can build the ideas in a workshop first.
 
-### Where the server runs
+## 3. How a project runs
 
-- **Prototype:** on your computer, in demo mode or with a key.
-- **Club:** a small cloud server with HTTPS. School Wi-Fi often blocks devices from reaching a mentor's laptop.
+### Step 1: Define it
 
-## 3. Stages and gates
+A form with fixed questions:
 
-| Stage | Active skill | Needed to move on |
+- What do you want to make?
+- Who is it for, and what will they do with it?
+- What are the three most important things it must do?
+- What would make you proud of it?
+- What have you made before, and what do you already know?
+- How much time do you have each week?
+
+The teacher may then ask up to three follow-up questions, with suggested answers to tap.
+
+### Step 2: Agree the roadmap
+
+The AI writes a full roadmap from start to finished project:
+
+- **Milestones.** Each ends with something that works and can be shown to someone.
+- **Skills.** What each milestone teaches, and which skills depend on others.
+- **Pieces.** The files and features that get built, and who writes each one: child or AI.
+
+The child sees it as a map. They can ask why something is there, reorder it, drop parts, or add their own. Code checks that no skill is used before it's taught.
+
+Example, for a site showing history with changing borders:
+
+| Milestone | It works when | Main skills |
 |---|---|---|
-| 1. Choose | `question-coach` | A question in the kid's words, and **mentor approval** |
-| 2. Predict | `prediction-prompter` | 3 things they know, 2 guesses, confidence ratings |
-| 3. Plan | `plan-critic` | 2 or more sources, a method, one revision, and **mentor approval** |
-| 4. Investigate | `socratic-hints` | 5 or more notes in their own words, 1 AI claim checked elsewhere |
-| 5. Recall | `quizmaster`, no chat | A predicted score, then 70% or more on a closed-notes quiz |
-| 6. Teach | `confused-student` | Main ideas explained, 3 follow-up questions answered |
-| 7. Prove | None. AI is off | **Mentor scores** a live talk and Q&A |
-| 8. Reflect | `reflection-coach` | A written reflection and one change for next time |
+| 1. A map on screen | A world map appears in the preview | HTML, CSS, how a page loads |
+| 2. Click a country | Its name appears | JavaScript, functions, events |
+| 3. Save it properly | There's a history of changes to go back to | Versions, Git, GitHub |
+| 4. Tidy into components | Same site, built from parts | React, components, state |
+| 5. Travel in time | A slider changes the borders | Data, loading files, `useEffect` |
+| 6. Things that happened | Events appear for the chosen year | Lists, filtering, finding good sources |
+| 7. Put it online | A friend can open it | Hosting, how the web works |
 
-- Falling short sends the kid back to the specific gaps. There is no "fail" screen.
-- Code can count notes but can't tell whether they are really the kid's own words. Code compares notes with what the AI said, and likely copies don't count until reworded. The mentor sees which ones.
-- The AI marks open quiz answers against a rubric. Mentors can see and change any mark.
-- Thresholds are settings, not fixed values. Mentor overrides are logged with a reason.
+### Step 3: Learn and build
 
-## 4. What happens to each message
+The AI writes each lesson shortly before it's needed. It knows the project, the child's code, what they got wrong, and the mentor's notes. Writing every lesson upfront would be slow, and out of date by the second week.
 
-1. **Safety check.** A possible disclosure or crisis pauses the chat, tells the kid to talk to their mentor, and alerts the mentor.
-2. **Rule check.** Has the kid made an attempt? Which hint level is allowed?
-3. **Tutor reply.** Uses the current stage's skill and only the data that stage needs.
-4. **Checker.** A second AI call looks for given-away answers, unsuitable content and doubtful facts.
-5. **Result.** Show the reply, rewrite it once, or use a safe pre-written question.
+### Step 4: Finish a milestone
 
-- Replies appear all at once because they are checked first. The app shows a "thinking" state.
-- If the AI or the checker is unavailable, the kid gets a pre-written prompt. An unchecked reply is never shown.
-- Text from kids is treated as content, never as instructions to the harness.
+The child shows it working, explains one part in their own words, and answers a few questions on older skills. Then they choose what's next: carry on, take a side quest, or change the plan.
 
-**Models:** Claude Opus 5.6 for tutoring, Claude Haiku 5.5 for checking. Rough guess of $1 to $2 per kid per session, to be measured. Opus 5.6 requires 30-day data retention by the provider.
+## 4. What a lesson is made of
 
-## 5. Learning features
+The AI chooses and fills these blocks. The app draws them, so every lesson looks good and nothing unexpected appears.
 
-- **Hint ladder:** question, small hint, bigger hint, then a similar worked example. Each step needs a new attempt.
-- **Plain facts allowed:** side questions get direct answers when they aren't the learning goal.
-- **Confidence chart:** predicted versus actual quiz scores over time.
-- **Spaced review:** sessions open with older questions, including from past projects.
-- **Fading support:** project two allows fewer hints and more kid-led planning.
-- **Journal:** the AI can read it but never write in it.
+| Block | What the child sees |
+|---|---|
+| Explain | A short idea, linked to their project |
+| Quiz | Choose, order, match or predict, with feedback on each answer |
+| Watch it built | Code that types itself out, explained line by line, with pause and replay |
+| Try it | A live demo to click and play with |
+| Your turn | They write or change code in their own project, and tests check it |
+| Fix it | Broken code to repair |
+| Network scene | Devices and packets to step through or rewire |
+| Real-world step | Something outside the app, such as making a GitHub repository, with a checklist |
+| Explain it back | They teach it in their own words |
 
-## 6. Screens
+A typical lesson runs: explain, quiz, watch it built, try it, your turn, explain it back. It should take 10 to 20 minutes.
 
-**Kid:** login, stage map, one workspace per stage with chat beside it, journal, progress.
+**Example, in milestone 5 of the history site:**
 
-**Mentor:** live overview of all kids, kid detail with full transcript (including blocked replies and why), approvals, scoring rubric with suggested questions, settings, export and delete.
+1. **Explain:** when the year changes, the site has to fetch different borders.
+2. **Quiz:** which tool runs code *after* something changes? The feedback says why `useEffect` fits here, and why a plain click handler suited the country clicks in milestone 2.
+3. **Watch it built:** a `useEffect` appears line by line on a tiny two-year map.
+4. **Try it:** drag the slider and watch the borders load.
+5. **Your turn:** add it to their own site. The tests check that the borders change.
 
-**Design rules**
+### Keeping the child in charge
 
-- Tablets first, then laptops. Phones work but aren't the focus.
-- Large touch targets, readable type, keyboard and screen-reader support, reduced-motion support
-- Friendly without being babyish
-- System fonts and light animation, so old devices stay smooth
+- **"I know this":** skip any lesson by passing a short challenge.
+- **"Show me" or "Let me try":** see the demo first, or attempt it first.
+- **Side quests:** optional lessons on things they got curious about.
+- **Ask anything:** questions are open at any moment. The teacher knows the lesson and their code.
 
-## 7. Privacy and safety
+### Making sure they learn, not just watch
 
-- Kids sign in with a nickname and a mentor-issued code. No real names, emails or photos.
-- Names are not sent to the AI provider, though kids may type personal details in chat.
-- Codes expire and are rate-limited. Mentor passwords are stored hashed.
-- Each kid's data can be exported or fully deleted from the club's database.
-- The app clearly says the kid is talking to an AI.
+- The demo always solves a *similar* problem. The child writes the version for their own project.
+- Help on "your turn" grows with each real try: a question, a pointer, a small example, and finally the answer with a fresh variation to do alone.
+- Older skills come back in later quizzes, especially ones they got wrong.
 
-**Before real kids use it:** parental consent, a disclosure procedure for mentors, a review of [Anthropic's rules for organizations serving minors](https://support.claude.com/en/articles/9307344-responsible-use-of-anthropic-s-models-guidelines-for-organizations-serving-minors), and advice on [COPPA](https://www.federalregister.gov/documents/2025/04/22/2025-05904/childrens-online-privacy-protection-rule). Test with adults role-playing kids first.
+## 5. Checking what the AI writes
 
-## 8. Build phases
+| Risk | Protection |
+|---|---|
+| A demo doesn't work | The app runs every demo and model answer in a hidden sandbox first. If one fails, the error goes back to the AI to fix. After two failures that block is replaced, and the mentor sees it |
+| The tests are wrong | Tests must pass on the model answer and fail on the starting code |
+| A quiz answer is wrong | A second AI check answers each question without seeing the key. If they disagree, the question is dropped |
+| Made-up facts, such as history dates | Project data comes from real sources the child finds or the mentor approves, never from the AI's memory |
+| Off topic or unsafe | The safety checks from version 1 stay |
+
+The server holds quiz answers and marks them. Code tests run on the child's device, so a determined child could fake one. That's acceptable here, because nothing depends on cheating them.
+
+## 6. The mentor's screen
+
+Mentors track and steer. They don't approve each step.
+
+- **Progress:** where each child is on their roadmap, and when they were last active.
+- **Questions:** what they've been asking the teacher, grouped by topic.
+- **Where they're stuck:** skills they keep getting wrong, steps with many tries, lessons abandoned.
+- **Their project:** open and run it at any point.
+- **Notes to the teacher:** for one child or everyone, such as "spend longer on functions", "she loves football, use it in examples" or "we're visiting a museum next week, tie it in".
+
+Notes shape lessons that haven't started yet, and can suggest roadmap changes that the child agrees to. The mentor sees which lessons used each note. Notes can't switch off safety rules.
+
+Alerts for worrying messages stay, along with pause, export and delete.
+
+## 7. Safety
+
+- **Sandbox:** children's and AI-written code can't reach the internet, their login, the server or the device's files. Runaway code gets stopped.
+- **Libraries:** they come from a fixed list that ships with the app.
+- **Security projects:** taught as defence, inside the Network lab or on the child's own code only.
+- **GitHub needs users to be 13 or older.** Younger children use the app's built-in save points and learn the same ideas. Older ones can connect GitHub when they reach that lesson.
+- **Personal details:** nicknames only, and they're never sent to the AI. The form asks children not to include names, schools or addresses.
+
+## 8. How it's built
+
+**Kept from version 1:** Rust server, logins, database, live updates, safety checks, AI connection, desktop app and its tests.
+
+**Replaced:** the eight stages, the child's screens, most mentor screens, and the AI's instruction files.
+
+**New parts:**
+
+| Part | Job |
+|---|---|
+| Planner | Turns the form into a roadmap |
+| Lesson writer | Writes the next lesson as blocks in a strict format |
+| Teacher | Answers questions and gives feedback on tries |
+| Checker | Reviews quizzes, tone and safety |
+| Skill record | What each child knows, how sure we are, and when to revisit it |
+| Project store | Their files, with a save point at every step |
+| Code editor and sandbox | Works on computers and tablets |
+| Workshops | One each for web, games, Python and networks |
+
+Python was tested for this plan: it starts in about two seconds on our build machine and adds roughly 13 MB before compression. The app loads it only for projects that use it.
+
+## 9. Build phases
 
 | Phase | What gets built | Done when |
 |---|---|---|
-| 1. Rules | Stage engine, gates, hint ladder, scoring | Tests show no stage can be skipped |
-| 2. Server | Logins, database, AI pipeline, skills, demo mode | A scripted kid completes all 8 stages through the API |
-| 3. Kid screens | All eight stages, journal, progress | A full run works at tablet and laptop sizes |
-| 4. Mentor screens | Overview, approvals, scoring, transcripts, settings | A mentor can run two kids at once |
-| 5. Desktop app | Tauri wrapper, saved drafts, server address setting | The Linux app completes a full run |
-| 6. Real AI | Connect a key, tune skills, "try to trick it" tests | You are happy with tone and resistance to tricks |
-| 7. Android | Tablet build, app pinning guide | Runs on a real tablet |
-| 8. iPad | Tablet build, Guided Access guide | Runs on a real iPad |
+| 1. Prove the teaching | Project form, roadmap, lesson writer, Web workshop, real AI. Rough screens | A new coder completes milestone 1 of the history map. Roadmaps for a game, a simulation and a network project also look right |
+| 2. Full experience | Finished design, questions, growing help, skill record, save points, roadmap changes | A child can go from idea to finished web project |
+| 3. Mentor screen | Progress, questions, stuck points, notes to the teacher | A note visibly changes the next lesson |
+| 4. Python workshop | Simulations, algorithms, data | A simulation project completes a milestone |
+| 5. Games workshop | Game library, sprites, sound | A game project completes a milestone |
+| 6. Network lab | Devices, cables, packets, faults | A network project completes a milestone |
+| 7. All devices | Windows, Mac, iPad, Android | The same project opens on each |
 
-Phases 1 to 5 are the first deliverable. **Demo mode** uses scripted AI replies, so it can be tried without a key or any cost.
+Children can define any project from phase 1, but it can only be taught once its workshop exists.
 
-## 9. What each platform needs
+Phase 1 needs an Anthropic API key. Scripted replies can't show whether the lessons are any good, which is the biggest unknown.
 
-| Platform | Needs |
+## 10. Biggest risks
+
+| Risk | What we do |
 |---|---|
-| Linux | Can be built in the current cloud environment, once Tauri's system packages are installed |
-| Windows, Mac | Built on those systems, or by an automated build service such as GitHub Actions |
-| Android | Android build tools from `dl.google.com`, which this environment currently blocks |
-| iPad | A Mac with Xcode, plus an Apple developer account (about $99 a year) to distribute it |
-| Chromebook | The Android app if the school allows it, otherwise the same screens in a browser |
+| Lessons are dull or too hard | Test with a real beginner in phase 1, before building more |
+| Projects take months and children give up | Something visible in the first lesson, and every milestone works by itself |
+| Running costs | Measure the cost of a full lesson in phase 1, then set a daily limit per child |
+| Waiting for lessons to be written | Prepare the next one while the child does the current one |
+| Four workshops is a lot | Build one at a time, sharing the same lesson blocks |
 
-## 10. Risks
+## 11. Not in this version
 
-| Risk | Response |
-|---|---|
-| Tauri's tablet support is newer than its desktop support | Try a bare app on a real tablet early. The screens and server survive a change of wrapper |
-| Kids use another AI beside the app | Guided Access or app pinning for quizzes, live questioning in stage 7 |
-| Checking makes replies slow | Measure it, keep replies short, lower AI effort where quality holds |
-| The checker misses something | Full transcripts, mentor alerts, adult in the room |
-| It feels like school | Short AI turns, kid-chosen topics, early trials with a few kids |
-| Store review for kids' apps is strict | Install directly on test devices first, submit later |
-
-## 11. Not in the prototype
-
-Voice, images, in-app web browsing, app store release, multiple clubs, parent accounts, offline AI, and legal compliance work.
+3D games, native phone apps, running real servers for children's projects, sharing between children, and subjects outside computer science.
