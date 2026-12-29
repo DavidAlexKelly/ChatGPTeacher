@@ -1,0 +1,32 @@
+[package]
+name = "club-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Learning Club server: logins, storage, AI pipeline and the API the app talks to."
+
+[dependencies]
+club-core = { path = "../core" }
+# Beta SDK: a minor release can change its interface, so pin it exactly.
+anthropic = { version = "=0.5.0", features = ["schemars"] }
+argon2 = "0.5"
+async-trait = "0.1"
+axum = "0.8"
+clap = { version = "4", features = ["derive", "env"] }
+futures = "0.3"
+getrandom = "0.3"
+rusqlite = { version = "0.40", features = ["bundled"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio-stream = { version = "0.1", features = ["sync"] }
+tower-http = { version = "0.6", features = ["cors", "fs", "set-header"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+anthropic = { version = "=0.5.0", features = ["schemars", "test-util"] }
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

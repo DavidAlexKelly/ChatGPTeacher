@@ -1,0 +1,12 @@
+[package]
+name = "club-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Learning Club rules: stages, gates, hints and scoring. No network, no database."
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
