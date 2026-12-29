@@ -1,17 +1,19 @@
-//! The rules of the learning loop.
+//! The rules of the Learning Club, with no network and no database.
 //!
-//! Nothing in here talks to a network, a database or an AI. The server feeds in
-//! what a kid or mentor did, and this crate decides what is allowed next.
+//! The AI decides how to teach. This crate decides what it's allowed to do:
+//! nothing gets built before the idea behind it has been learned.
 
-pub mod hints;
-pub mod project;
-pub mod review;
+pub mod course;
 pub mod safety;
-pub mod settings;
-pub mod stage;
 pub mod text;
 
-pub use hints::HintLadder;
-pub use project::{Action, Need, Project, RuleError};
-pub use settings::Settings;
-pub use stage::Stage;
+/// Something that isn't allowed, worded for whoever tried it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleError(pub String);
+
+impl std::fmt::Display for RuleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for RuleError {}
