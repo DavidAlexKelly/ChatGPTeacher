@@ -1,6 +1,6 @@
 use super::{skills::Skills, *};
 use anthropic::{
-    Client,
+    CallError, Client,
     types::{
         beta::messages::{self as beta, BetaFallbacksParam, BetaMessageParam},
         messages::{self as ga, MessageParam},
@@ -79,6 +79,23 @@ fn situation(job: &TutorJob) -> String {
 impl Claude {
     pub fn new(client: Client, skills: Skills) -> Self {
         Claude { client, skills }
+    }
+
+    /// Asks the API whether these credentials can use both models. It's free
+    /// and sends nothing about the club. `Err` means chats could never work;
+    /// `Ok(Some(..))` is a problem that may pass, such as no internet.
+    pub async fn ready(&self) -> Result<Option<String>, String> {
+        for model in [TUTOR_MODEL, CHECK_MODEL] {
+            match self.client.models().retrieve(model).await {
+                Ok(_) => {}
+                Err(e @ CallError::Request(_)) => return Err(e.to_string()),
+                Err(CallError::Api(e)) if matches!(e.status().as_u16(), 401 | 403 | 404) => {
+                    return Err(format!("{model}: {e}"));
+                }
+                Err(e) => return Ok(Some(e.to_string())),
+            }
+        }
+        Ok(None)
     }
 
     fn big(

@@ -66,3 +66,22 @@ async fn checks_read_structured_answers_and_reject_nonsense() {
         Some("worried")
     );
 }
+
+#[tokio::test]
+async fn startup_check_tells_bad_keys_from_bad_luck() {
+    let error =
+        |kind: &str| format!(r#"{{"type":"error","error":{{"type":"{kind}","message":"no"}}}}"#);
+    let run = async |status: u16, kind: &str| {
+        let api = MockHttpClient::new();
+        // More than one, because the SDK retries passing problems.
+        for _ in 0..5 {
+            api.push_json(status, error(kind));
+        }
+        Claude::new(api.client(), Skills::load(None).unwrap())
+            .ready()
+            .await
+    };
+    assert!(run(401, "authentication_error").await.is_err());
+    assert!(run(404, "not_found_error").await.is_err());
+    assert!(run(529, "overloaded_error").await.unwrap().is_some());
+}

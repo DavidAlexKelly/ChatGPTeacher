@@ -1,6 +1,6 @@
 # Learning Club app: build plan
 
-Status: draft for approval. Nothing is built yet.
+Status: phases 1 to 5 are built. Phases 6 to 8 are next. See [README.md](README.md) to run it.
 
 ## 1. Goal
 
@@ -49,12 +49,11 @@ The app never holds the API key, talks to the AI or decides a gate. A kid who mo
 ### Project layout
 
 ```
-learning-club/
-  crates/core/      stage engine, gates, hint ladder, scoring (no network or database)
-  crates/server/    API, logins, database, AI pipeline
-  app/              Svelte screens
-  app/src-tauri/    Tauri wrapper
-  skills/           one plain-text file per AI skill
+crates/core/      stage engine, gates, hint ladder, scoring (no network or database)
+crates/server/    API, logins, database, AI pipeline
+app/              Svelte screens
+app/src-tauri/    Tauri wrapper
+skills/           one plain-text file per AI skill
 ```
 
 `core` has no outside dependencies on the network or database, so every rule can be tested quickly and in isolation.
@@ -72,13 +71,13 @@ learning-club/
 | 2. Predict | `prediction-prompter` | 3 things they know, 2 guesses, confidence ratings |
 | 3. Plan | `plan-critic` | 2 or more sources, a method, one revision, and **mentor approval** |
 | 4. Investigate | `socratic-hints` | 5 or more notes in their own words, 1 AI claim checked elsewhere |
-| 5. Recall | `quizmaster` | A predicted score, then 70% or more on a closed-notes quiz |
+| 5. Recall | `quizmaster`, no chat | A predicted score, then 70% or more on a closed-notes quiz |
 | 6. Teach | `confused-student` | Main ideas explained, 3 follow-up questions answered |
 | 7. Prove | None. AI is off | **Mentor scores** a live talk and Q&A |
 | 8. Reflect | `reflection-coach` | A written reflection and one change for next time |
 
 - Falling short sends the kid back to the specific gaps. There is no "fail" screen.
-- Code can count notes but can't tell whether they are really the kid's own words. The checker flags likely copying, and the mentor decides.
+- Code can count notes but can't tell whether they are really the kid's own words. Code compares notes with what the AI said, and likely copies don't count until reworded. The mentor sees which ones.
 - The AI marks open quiz answers against a rubric. Mentors can see and change any mark.
 - Thresholds are settings, not fixed values. Mentor overrides are logged with a reason.
 

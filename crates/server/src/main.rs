@@ -30,7 +30,17 @@ struct Args {
 type Failure = Box<dyn std::error::Error>;
 
 #[tokio::main]
-async fn main() -> Result<(), Failure> {
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), Failure> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -41,9 +51,16 @@ async fn main() -> Result<(), Failure> {
     let model: Arc<dyn Model> = if args.demo {
         Arc::new(Demo)
     } else {
+        const HELP: &str = "Set ANTHROPIC_API_KEY, or add --demo to try the app without one.";
         let client = anthropic::Client::from_env()
-            .map_err(|e| format!("No Claude credentials: {e}\nSet ANTHROPIC_API_KEY, or add --demo to try the app without one."))?;
-        Arc::new(Claude::new(client, skills.clone()))
+            .map_err(|e| format!("Claude isn't set up: {e}\n{HELP}"))?;
+        let claude = Claude::new(client, skills.clone());
+        match claude.ready().await {
+            Ok(None) => {}
+            Ok(Some(e)) => println!("Couldn't reach Claude just now, so chats may fail: {e}"),
+            Err(e) => return Err(format!("Claude can't be used: {e}\n{HELP}").into()),
+        }
+        Arc::new(claude)
     };
     let path = args
         .db

@@ -232,12 +232,11 @@ pub fn details(p: &Project, stage: Stage) -> String {
         }
         line(
             "reflection_so_far",
-            &format!(
+            format!(
                 "{} {} {}",
                 p.reflection.what_worked, p.reflection.what_was_hard, p.reflection.next_time
             )
-            .trim()
-            .to_string(),
+            .trim(),
         );
     }
     out
