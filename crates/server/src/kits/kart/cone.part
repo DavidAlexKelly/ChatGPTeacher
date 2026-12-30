@@ -35,8 +35,8 @@ export default {
     me.parts.cone.rotation.z = me.data.lean + Math.sin(me.data.shake * 25) * me.data.shake * 0.4
   },
   blocks: {
-    wobble(me) { me.data.shake = 1; me.sound('boing') },
-    fall(me) { if (!me.data.down) me.sound('pop'); me.data.down = true },
+    wobble(me) { me.data.shake = 1 },
+    fall(me) { me.data.down = true },
     stand(me) { me.data.down = false; me.data.shake = 0.3 },
   },
 }

@@ -123,7 +123,9 @@ export function setAround(next: Around): Blockly.utils.toolbox.ToolboxInfo {
       const sums = [...fixed.filter((o) => !o.in?.var), ...own.filter((o) => !isRead(o))]
       return { kind: 'category', name, colour, contents: [...top, ...[...own.filter(isRead), ...change].map((o) => block(o)), { kind: 'label', text: 'Maths and more' }, ...sums.map((o) => block(o))] }
     }
-    const all = name === 'Actions' ? [...more.filter((o) => o.drawer === name), ...fixed] : [...fixed, ...more.filter((o) => o.drawer === name)]
+    // Older games have one the AI's way too. It works where it's used, but one is enough to offer.
+    const twice = new Set(next.tools.filter((t) => t.code.trim() === 'game.sound(sound)').map((t) => t.op))
+    const all = name === 'Actions' ? [...more.filter((o) => o.drawer === name && !twice.has(o.op)), ...fixed] : [...fixed, ...more.filter((o) => o.drawer === name)]
     return { kind: 'category', name, colour, contents: [...top, ...all.flatMap((o) => (o.offer ?? [undefined]).map((ask) => block(o, ask)))] }
   })
   // What they last asked for has a drawer of its own, with anything they had already that suits it.

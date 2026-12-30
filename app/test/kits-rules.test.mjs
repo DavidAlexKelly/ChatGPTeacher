@@ -220,3 +220,9 @@ test('the server and the engine know the same ways to feel', async () => {
   assert.deepEqual([...list.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), Object.keys(FEELS).sort())
   const told = readFileSync(new URL('../../skills/parts.md', import.meta.url), 'utf8'); for (const f of Object.keys(FEELS)) assert(told.includes(`\`${f}\``), f)
 })
+test('every sound in Maker\'s menu is one there is, and the AI is told of them all', async () => {
+  const { readFileSync } = await import('node:fs'), { SOUNDS } = await kit('audio'), read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8')
+  const menu = JSON.parse(read('app/src/maker/blocks.json')).find((b) => b.op === 'sound').in.sound.options.map((o) => o[0])
+  assert.deepEqual([...menu].sort(), Object.keys(SOUNDS).sort())
+  const told = read('skills/blocks.md').match(/It has: ([^.]+)\./)[1].split(', '); assert.deepEqual(told, menu)
+})

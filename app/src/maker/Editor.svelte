@@ -4,12 +4,12 @@
   import { setAround, show, take, theme, type Around } from './blocks'
   import type { Stack } from './types'
 
-  let { around, stacks, stamp, narrow, onchange, ontry, onnames, onvariables, onfeature }: {
+  let { around, stacks, stamp, narrow, onchange, ontry, onnames, onvariables, onfeature, onsound }: {
     around: Around; stacks: Stack[]
     /** Changes when `stacks` came from somewhere else and must be shown again. */
     stamp: string
     narrow: boolean
-    onchange: (s: Stack[]) => void; ontry: (block: string) => void; onnames: () => void; onvariables: (make: boolean) => void; onfeature: () => void
+    onchange: (s: Stack[]) => void; ontry: (block: string) => void; onsound: (name: string) => void; onnames: () => void; onvariables: (make: boolean) => void; onfeature: () => void
   } = $props()
   let box: HTMLDivElement
   let ws: Blockly.WorkspaceSvg | null = null
@@ -52,6 +52,11 @@
       if (e.isUiEvent || showing === '') return
       clearTimeout(timer)
       timer = setTimeout(keep, 40)
+    })
+    // A sound plays as they pick it.
+    w.addChangeListener((e) => {
+      const c = e as Blockly.Events.BlockChange
+      if (e.type === Blockly.Events.BLOCK_CHANGE && e.recordUndo && c.element === 'field' && c.name === 'sound' && showing !== '') onsound(String(c.newValue))
     })
     w.registerButtonCallback('tricks', onnames)
     w.registerButtonCallback('feature', onfeature)

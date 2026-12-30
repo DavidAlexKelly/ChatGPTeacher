@@ -94,6 +94,7 @@ export function asCode(play: Play, tools: Tool[], notes: Note[], parts: Part[]):
       case 'setwords': return put(`${keyed(w.var)} = ${any(w.to)}`)
       case 'setask': return put(`${keyed(w.var)} = ${ask(w.to)}`)
       case 'change': return put(`${keyed(w.var)} += ${number(w.by)}`)
+      case 'sound': return put(`playSound(${text(w.sound)})`)
       case 'win': return put('win()')
       case 'lose': return put('lose()')
       case 'effect': return put(`// ${note(b)?.clear || w.text}`) + (note(b)?.code.trim().split('\n').map((l) => put(l)).join('') ?? '')

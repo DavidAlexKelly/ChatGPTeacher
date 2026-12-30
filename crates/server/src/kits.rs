@@ -56,7 +56,7 @@ pub const READY: &[Ready] = &[
             include_str!("kits/clicker/cookie.part"),
             include_str!("kits/clicker/oven.part"),
         ],
-        blocks: &["addScore", "appear", "hide", "grow", "sparkle", "sound"],
+        blocks: &["addScore", "appear", "hide", "grow", "sparkle"],
     },
 ];
 

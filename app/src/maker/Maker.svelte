@@ -315,7 +315,7 @@
       <div class="work">
         {#if steady}
           <Editor bind:this={editor} around={steady} {stamp} {narrow} stacks={play.board} onchange={edit}
-            ontry={(b) => { if (!playing) stage?.tryOut(b) }} onnames={() => (naming = true)} onvariables={(make) => vary(make ? 'new' : '')} onfeature={describe} />
+            ontry={(b) => { if (!playing) stage?.tryOut(b) }} onsound={(n) => { if (!playing) stage?.sound(n) }} onnames={() => (naming = true)} onvariables={(make) => vary(make ? 'new' : '')} onfeature={describe} />
           {#if !play.board.length && !code && variable === null}
             <p class="hint">Drag in a block from <strong>When</strong>, then put one from <strong>Actions</strong> inside it. Press Play to see it work.</p>
           {/if}

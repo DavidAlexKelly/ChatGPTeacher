@@ -29,7 +29,7 @@ export default {
     for (const x of [-46, -20, 6]) { pen.beginPath(); pen.arc(x, -138, 8, 0, 7); pen.fill() }
   },
   blocks: {
-    heat(me) { me.data.hot = true; me.sound('whoosh') },
+    heat(me) { me.data.hot = true },
     cool(me) { me.data.hot = false },
   },
 }

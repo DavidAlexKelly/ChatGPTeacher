@@ -40,7 +40,7 @@ export default {
     me.parts.banner.color.set(me.data.flash && Math.floor(me.data.flash * 8) % 2 === 0 ? '#ffd000' : me.colours.light)
   },
   blocks: {
-    flash(me, { seconds }) { me.data.flash = seconds; me.sound('beep') },
+    flash(me, { seconds }) { me.data.flash = seconds },
   },
 }
 </code>

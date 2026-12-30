@@ -72,7 +72,7 @@ They're listed in `app/src/maker/blocks.json`, which the app, the server and the
 1. The child presses "+ Describe a feature" and writes what they want.
 2. The AI sees their things, their blocks and what the game remembers. It splits the feature into small pieces, makes a block for each one that's missing, and points at the ones they have already. If it can't tell what they mean, it asks.
 3. The server holds each block to the rules, then the checker AI reads it all. Nothing unchecked reaches the child.
-4. The app rehearses each block out of sight, with every kind of thing in every slot. It must do something you can see, hear or count. What breaks goes back to the AI, up to three tries, and a block that never works is left out.
+4. The app rehearses each block out of sight, with every kind of thing in every slot. It must do something you can see or count. What breaks goes back to the AI, up to three tries, and a block that never works is left out.
 5. The blocks join the child's own for good. Nothing on their board changes.
 
 **A new game starts with a few** (5 to 8), chosen to suit the idea. The ready-made kits have theirs already, from the 30 written by hand in `crates/server/src/kits/blocks.json`. The AI sees those as examples.
@@ -122,7 +122,7 @@ A variable that's in use can't be deleted, and one that needs itself is turned d
 | `skills/kit.md`, `parts.md`, `blocks.md`, `helper.md`, `maker-checker.md` | Choosing things, making them, making blocks, hints, and checking |
 | Database | `makes`, `parts`, `asks` (features described), `tools` (blocks made), `make_saves`, `talk`, `part_jobs`, and `words`, which only older games use |
 
-**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. If it moved by itself there'd be nothing left to make. It can also have a feel, such as a boat's, chosen by the AI. The same "move forward" block then sets off gently and slides on, and goes just as far.
+**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. **Things and made blocks are silent.** The child adds every sound with the `play [sound] sound` block, which has 48 to pick from. The sounds are in `app/kits/audio.js` and the menu is in `app/src/maker/blocks.json`. If it moved by itself there'd be nothing left to make. It can also have a feel, such as a boat's, chosen by the AI. The same "move forward" block then sets off gently and slides on, and goes just as far.
 
 **Blocks** are saved as plain data and the engine reads them directly. That's why they can glow, change while the game plays, and never freeze the app. Only what's inside a made block is code.
 

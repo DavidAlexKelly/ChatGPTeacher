@@ -499,7 +499,7 @@ stage.canvas.addEventListener('pointerdown', () => { sound.play('quack'); sound.
 stage.run(() => {}, () => stage.text('🦆', { x: 0, y: 0 }, 2))
 ```
 
-- It waits for the first tap or key by itself. Effects: pop, coin, jump, land, boing, whoosh, zap, laser, crash, boom, hit, hurt, beep, click, step, splash, cheer, sad, power, magic, right, wrong.
+- It waits for the first tap or key by itself. Effects: pop, coin, jump, land, boing, whoosh, zap, laser, crash, boom, hit, hurt, beep, click, step, splash, cheer, sad, power, magic, right, wrong, gem, levelup, tada, tick, bell, doorbell, horn, siren, alarm, engine, rocket, skid, robot, glass, drum, clap, woof, meow, quack, tweet, ribbit, squeak, roar, ghost, burp, munch.
 - `play(name, { pitch, loud })`, or a list of notes `[from Hz, to Hz, seconds, shape, loudness]`. Tunes: happy, adventure, spooky, space, boss, calm. Your own: `music({ tempo, lead: 'C4 E4 G4 -', bass: 'C2 - G2 -' })`.
 - `steady('engine' | 'wind' | 'rain' | 'hum' | 'siren')` gives `set(0 to 1)` and `stop()`. `tone('C4', 0.4)`. `volume`, `muted`.
 
