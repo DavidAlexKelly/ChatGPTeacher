@@ -369,7 +369,7 @@ test('every block there is runs', async ({ page }) => {
   const make = (o: (typeof all)[0], inside: B[] = []): B => {
     if (o.op === 'effect') return count('n')
     if (o.op === 'check') return is('true')
-    const w = Object.fromEntries(Object.entries(o.in ?? {}).map(([k, i]) => [k, i.type === 'ask' ? is('true') : i.type === 'part' ? (i.second ? 'coin' : 'hero') : i.type === 'trick' ? 't' : i.type === 'number' && k === 'a' ? 0 : i.start === 5 && k === 'steps' ? 50 : k === 'percent' ? 100 : i.start]))
+    const w = Object.fromEntries(Object.entries(o.in ?? {}).map(([k, i]) => [k, i.type === 'ask' ? is('true') : i.type === 'part' ? (i.second ? 'coin' : 'hero') : i.type === 'trick' ? 't' : i.type === 'var' ? 'game.n' : i.type === 'number' && k === 'a' ? 0 : i.start === 5 && k === 'steps' ? 50 : k === 'percent' ? 100 : i.start]))
     return b(o.op, w, o.sub && inside)
   }
   const { kit, parts } = kitOf('jumper')
@@ -423,4 +423,61 @@ test('it keeps going when something breaks, and never freezes', async ({ page })
   await expect.poll(async () => (await s.peek()).parts.length).toBe(150)
   await expect.poll(async () => (await s.peek()).vars.v).toBeGreaterThan(20)
   expect(await s.said('trouble')).toEqual([expect.objectContaining({ block: broken.id, text: expect.stringContaining('nope') })])
+})
+
+test('variables are set, worked out in steps, and can be any type', async ({ page }) => {
+  const { kit, parts } = kitOf('jumper')
+  const at = (id: string, part: string, x: number) => ({ id, part, x, y: 0, direction: 90 })
+  const own = (name: string, type: string, start: unknown, steps?: object[], part = 'game', of = 'game') => ({ key: `${part}.${name}`, part, of, name, label: name, type, start, show: true, used: true, mine: true, ...(steps && { steps }) })
+  const step = (id: string, op: string, i: object = {}, as?: string) => ({ id, op, in: i, ...(as && { as }) })
+  const memory = [
+    own('level', 'number', 2), own('title', 'words', 'calm'), own('safe', 'ask', true), own('fired', 'number', 0),
+    own('danger', 'number', 0, [step('s1', 'count', { thing: 'slime' }), step('s2', 'multiply', { a: { step: 's1' }, b: { var: 'game.level' } }), step('s3', 'compare', { a: { var: 'hero.health' }, sign: '<', b: 20 }), step('s4', 'if', { test: { step: 's3' }, then: 14, else: { step: 's2' } }, 'number')]),
+    own('sign', 'words', '', [step('s1', 'join', { a: 'Danger ', b: { var: 'game.danger' } })]),
+    own('sum', 'number', 0, [step('s1', 'total', { each: 'slime.anger' }), step('s2', 'highest', { each: 'slime.anger' }), step('s3', 'lowest', { each: 'slime.anger' }), step('s4', 'subtract', { a: { step: 's2' }, b: { step: 's3' } }), step('s5', 'add', { a: { step: 's1' }, b: { step: 's4' } })]),
+    own('anger', 'number', 1, undefined, 'slime', 'Slime'),
+    own('furious', 'ask', false, [step('s1', 'compare', { a: { var: 'slime.anger' }, sign: '>', b: 4 })], 'slime', 'Slime'),
+    own('odd', 'number', 0, [step('s1', 'divide', { a: 7, b: 0 }), step('s2', 'keep', { a: 50, low: 10, high: 0 }), step('s3', 'round', { a: 2.2, way: 'up' }), step('s4', 'add', { a: { step: 's2' }, b: { step: 's3' } }), step('s5', 'add', { a: { step: 's4' }, b: { step: 's1' } })]),
+    // Neither the app nor the server lets this happen. If it did, it mustn't freeze.
+    own('loop', 'number', 0, [step('s1', 'add', { a: { var: 'game.loop' }, b: 1 })]),
+    its('hero', 'Hero', 'health', 100),
+  ]
+  const read = (name: string) => b(`g.${name}`)
+  const set = (v: string, to: unknown, op = 'set') => b(op, { var: v, to })
+  const board = [
+    on(b('start', {}, [
+      b('change', { var: 'game.level', by: 1 }), set('game.title', b('join', { a: 'Level ', b: read('level') }), 'setwords'),
+      set('game.danger', 999), set('game.safe', b('compare', { a: read('danger'), sign: '<', b: 5 }), 'setask'),
+      b('foreach', { part: 'slime' }, [set('slime.anger', b('sum', { a: b('v.anger', { who: 'slime' }), sign: '+', b: b('v.anger', { who: 'slime' }) }))]),
+      b('if', { test: b('same', { a: read('title'), b: 'LEVEL 3' }) }, [b('show', { text: b('join', { a: read('title'), b: '!' }) })]), b('say', { who: 'hero', text: read('sign') }),
+      b('wait', { seconds: 0.3 }), set('hero.health', 10),
+    ])),
+    // It notices by itself when something worked out changes.
+    on(b('whenever', { test: b('compare', { a: read('danger'), sign: '=', b: 14 }) }, [b('change', { var: 'game.fired', by: 1 }), b('if', { test: b('not', { a: read('safe') }) }, [b('change', { var: 'game.fired', by: 10 })])])),
+    on(b('hit', { a: 'hero', b: 'slime' }, [b('change', { var: 'slime.anger', by: 5 })])),
+    on(b('if', { test: b('v.furious', { who: 'slime' }) }, [does("one('Slime').size = 2")])),
+  ]
+  const places = [at('h', 'hero', 0), at('s1', 'slime', 0.5), at('s2', 'slime', 9)]
+  const s = await stage(page, { kit, parts, notes, memory, play: setup({ places, board }) })
+  // Before it's played, and while one is being changed, it says what each step gives.
+  await s.tell({ maker: 'watch', on: true, draft: { ...memory[4], name: 'new' } })
+  const values = async () => (await s.said('values')).at(-1)
+  await expect.poll(async () => (await values())?.result).toBe(4)
+  expect(await values()).toMatchObject({ steps: [2, 4, false, 4], now: { 'game.sign': 'Danger 4', 'slime.furious': false, 'game.sum': 2, 'game.odd': 13, 'game.loop': 1 } })
+  await s.tell({ maker: 'watch', on: false })
+  await s.tell({ maker: 'go' })
+  await expect(s.frame.getByText('Level 3!')).toBeVisible()
+  await expect(s.frame.locator('.say')).toContainText('Danger')
+  await expect(s.frame.locator('.vars')).toContainText('title: Level 3')
+  await expect.poll(async () => (await s.peek()).vars.fired).toBe(11)
+  const p = await s.peek()
+  expect(p.vars).toMatchObject({ level: 3, title: 'Level 3', safe: false, danger: 14, sign: 'Danger 14' })
+  // Only the slime that was touched is angrier, and only that one is bigger.
+  const slimes = p.parts.filter((x) => x.name === 'Slime')
+  expect(slimes.map((x) => [x.vars.anger > 4, x.vars.furious, x.size])).toEqual([[true, true, 2], [false, false, 1]])
+  // One changed while it runs is worked out the new way at once.
+  await s.tell({ maker: 'play', play: setup({ places, board }), memory: memory.map((m) => (m.name === 'danger' ? own('danger', 'number', 0, [step('s1', 'add', { a: 70, b: 7 })]) : m)) })
+  await expect.poll(async () => (await s.peek()).vars.danger).toBe(77)
+  expect((await s.peek()).vars.level).toBe(3)
+  expect(await s.said('trouble')).toEqual([])
 })

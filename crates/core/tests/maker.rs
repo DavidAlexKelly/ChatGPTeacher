@@ -139,6 +139,7 @@ fn tool(id: &str) -> Tool {
 const NOTHING: Around = Around {
     things: &["Monster", "Ice Player"],
     have: &[],
+    taken: &[],
 };
 /// `t1` jumps, and `t2` takes health.
 fn made() -> Vec<Made> {
@@ -388,4 +389,109 @@ fn help_only_makes_what_fits() {
     assert!(help(New::Part, "Banana").check(&["Kart"]).is_ok());
     assert!(help(New::Part, "Kart").check(&["Kart"]).is_err());
     assert!(help(New::Part, "Banana").check(&["x"; 12]).is_err());
+}
+
+fn with_variables(variables: &str, board: &str) -> Play {
+    let mut p = play(board);
+    p.variables = serde_json::from_str(variables).unwrap_or_else(|e| panic!("{e}: {variables}"));
+    p
+}
+const LEVEL: &str =
+    r#"{"id": "level", "name": "Level", "type": "number", "of": "game", "start": 2, "show": true}"#;
+const DANGER: &str = r#"{"id": "danger", "name": "Danger", "type": "number", "of": "game", "start": 0, "show": true, "steps": [
+    {"id": "s1", "op": "count", "in": {"thing": "p1"}},
+    {"id": "s2", "op": "multiply", "in": {"a": {"step": "s1"}, "b": {"var": "game.level"}}},
+    {"id": "s3", "op": "compare", "in": {"a": {"var": "p2.health"}, "sign": "<", "b": 20}},
+    {"id": "s4", "op": "if", "as": "number", "in": {"test": {"step": "s3"}, "then": 14, "else": {"step": "s2"}}}]}"#;
+
+#[test]
+fn a_child_makes_variables_and_works_them_out() {
+    let anger = r#"{"id": "anger", "name": "Anger", "type": "words", "of": "p1", "start": "calm", "show": false}"#;
+    let all = format!("[{LEVEL}, {DANGER}, {anger}]");
+    let board = stack(
+        r#"{"id": "1", "op": "start", "sub": {"do": [
+        {"id": "2", "op": "change", "with": {"var": "game.level", "by": 1}},
+        {"id": "3", "op": "setwords", "with": {"var": "p1.anger", "to": "furious"}},
+        {"id": "4", "op": "show", "with": {"text": {"id": "5", "op": "join", "with": {"a": "Danger ", "b": {"id": "6", "op": "g.danger"}}}}},
+        {"id": "7", "op": "say", "with": {"who": "p1", "text": {"id": "8", "op": "v.anger", "with": {"who": "p1"}}}}]}}"#,
+    );
+    let mut p = with_variables(&all, &board);
+    p.check().unwrap();
+    // It comes back from being saved just as it was.
+    assert_eq!(
+        serde_json::from_str::<Play>(&serde_json::to_string(&p).unwrap()).unwrap(),
+        p
+    );
+    assert_eq!(
+        p.tell(&known(), &made()),
+        "(variables the child made)\nLevel (number) starts at 2\nDanger (number) is worked out:\n  \
+         step 1: how many Monster\n  step 2: (step 1) × (Level)\n  step 3: (health of Player) is less than 20\n  \
+         step 4: if (step 3) then 14 or else (step 2)\nAnger (text, each Monster has its own) starts at “calm”\n\n\
+         (runs once, when the game starts)\nwhen the game starts\n  change Level by 1\n  set Anger of Monster to furious\n  \
+         show (join Danger  (Danger)) on screen\n  Monster says (Anger of Monster)\n\n"
+    );
+    // All that they typed is checked, however deep it is.
+    for t in ["Level", "Anger", "calm", "furious", "Danger"] {
+        assert!(p.texts().contains(t), "{t}: {:?}", p.texts());
+    }
+    assert!(!p.texts().contains("game.level") && !p.texts().contains("p1"));
+    let ideas = p.ideas(&made());
+    for i in ["variables", "sums", "if and else", "comparing"] {
+        assert!(ideas.contains(&i), "{i}: {ideas:?}");
+    }
+    // The AI may use a plain number, and nothing else.
+    assert_eq!(p.taken(), ["danger", "anger"]);
+    let mut t = tool("addScore");
+    t.remembers[0].name = "danger".into();
+    t.code = "game.vars.danger += amount".into();
+    let around = Around {
+        taken: &p.taken(),
+        ..NOTHING
+    };
+    assert!(why(t.check(&around)).contains("can't change it"));
+    // With the monster go its own variables, and what read them.
+    p.forget("p1");
+    p.check().unwrap();
+    assert!(p.variables.len() == 2 && !p.uses("v.anger") && p.uses("g.danger"));
+    assert!(
+        p.tell(&known()[1..], &made())
+            .contains("how many something that's gone")
+    );
+}
+
+#[test]
+fn variables_that_make_no_sense_are_turned_down() {
+    let turned = |all: &str| why(with_variables(all, "").check());
+    let two = LEVEL.replace("\"level\"", "\"level2\"");
+    assert!(turned(&format!("[{LEVEL}, {two}]")).contains("two variables called Level"));
+    let a = r#"{"id": "a", "name": "A", "type": "number", "of": "game", "start": 0, "show": true, "steps": [{"id": "s1", "op": "add", "in": {"a": {"var": "game.b"}, "b": 1}}]}"#;
+    let b = a
+        .replace("game.b", "game.a")
+        .replace("\"id\": \"a\"", "\"id\": \"b\"")
+        .replace("\"A\"", "\"B\"");
+    with_variables(&format!("[{a}]"), "").check().unwrap();
+    assert!(turned(&format!("[{a}, {b}]")).contains("circle"));
+    assert!(turned(&format!("[{}]", a.replace("game.b", "game.a"))).contains("circle"));
+    let odd = [
+        LEVEL.replace("\"level\"", "\"__proto__\""),
+        LEVEL.replace("\"game\"", "\"everyone\""),
+        LEVEL.replace("\"start\": 2", "\"start\": \"two\""),
+        DANGER.replace("\"count\"", "\"explode\""),
+        DANGER.replace("{\"step\": \"s1\"}", "{\"step\": \"s4\"}"),
+        DANGER.replace("{\"step\": \"s1\"}", "\"lots\""),
+        DANGER.replace("\"<\"", "\"<script>\""),
+        DANGER.replace(", \"else\": {\"step\": \"s2\"}", ""),
+    ];
+    for v in odd {
+        assert!(turned(&format!("[{v}]")).contains("doesn't belong"), "{v}");
+    }
+    let ask = DANGER
+        .replace(
+            "\"name\": \"Danger\", \"type\": \"number\"",
+            "\"name\": \"Danger\", \"type\": \"ask\"",
+        )
+        .replace("\"start\": 0", "\"start\": false");
+    assert!(turned(&format!("[{ask}]")).contains("should give yes or no"));
+    let empty = LEVEL.replace("\"show\": true", "\"show\": true, \"steps\": []");
+    assert!(turned(&format!("[{empty}]")).contains("1 to 20 steps"));
 }

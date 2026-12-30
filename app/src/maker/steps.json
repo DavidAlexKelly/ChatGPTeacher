@@ -1,0 +1,25 @@
+[
+  { "op": "add", "group": "Maths", "name": "Add", "gives": "number", "says": "[a] + [b]", "in": { "a": { "type": "number", "start": 0 }, "b": { "type": "number", "start": 1 } }, "tip": "Adds two numbers." },
+  { "op": "subtract", "group": "Maths", "name": "Subtract", "gives": "number", "says": "[a] − [b]", "in": { "a": { "type": "number", "start": 0 }, "b": { "type": "number", "start": 1 } }, "tip": "Takes one number away from another." },
+  { "op": "multiply", "group": "Maths", "name": "Multiply", "gives": "number", "says": "[a] × [b]", "in": { "a": { "type": "number", "start": 1 }, "b": { "type": "number", "start": 2 } }, "tip": "Multiplies two numbers." },
+  { "op": "divide", "group": "Maths", "name": "Divide", "gives": "number", "says": "[a] ÷ [b]", "in": { "a": { "type": "number", "start": 1 }, "b": { "type": "number", "start": 2 } }, "tip": "Shares one number out. Dividing by 0 gives 0." },
+  { "op": "round", "group": "Maths", "name": "Round", "gives": "number", "says": "round [a] [way]", "in": { "a": { "type": "number", "start": 1.5 }, "way": { "type": "pick", "options": [["near", "to the nearest"], ["up", "up"], ["down", "down"]], "start": "near" } }, "tip": "Makes it a whole number." },
+  { "op": "smallest", "group": "Maths", "name": "Smallest", "gives": "number", "says": "smallest of [a] and [b]", "in": { "a": { "type": "number", "start": 0 }, "b": { "type": "number", "start": 10 } }, "tip": "Whichever is less. Good for a most." },
+  { "op": "largest", "group": "Maths", "name": "Largest", "gives": "number", "says": "largest of [a] and [b]", "in": { "a": { "type": "number", "start": 0 }, "b": { "type": "number", "start": 10 } }, "tip": "Whichever is more. Good for a least." },
+  { "op": "keep", "group": "Maths", "name": "Keep between", "gives": "number", "says": "keep [a] between [low] and [high]", "in": { "a": { "type": "number", "start": 0 }, "low": { "type": "number", "start": 0 }, "high": { "type": "number", "start": 100 } }, "tip": "Stops a number going too low or too high." },
+
+  { "op": "if", "group": "Logic", "name": "If / else", "gives": "same", "says": "if [test] then [then] or else [else]", "in": { "test": { "type": "ask" }, "then": { "type": "same" }, "else": { "type": "same" } }, "tip": "Gives one thing when a check is true, and another when it isn’t." },
+  { "op": "compare", "group": "Logic", "name": "Compare", "gives": "ask", "says": "[a] [sign] [b]", "in": { "a": { "type": "number", "start": 0 }, "sign": { "type": "pick", "options": [["<", "is less than"], [">", "is more than"], ["=", "="]], "start": "<" }, "b": { "type": "number", "start": 1 } }, "tip": "Compares two numbers. Gives yes or no." },
+  { "op": "same", "group": "Logic", "name": "Is the same", "gives": "ask", "says": "[a] is the same as [b]", "in": { "a": { "type": "any", "start": "" }, "b": { "type": "any", "start": "" } }, "tip": "Yes if they match. Capital letters don’t matter." },
+  { "op": "both", "group": "Logic", "name": "And", "gives": "ask", "says": "[a] and [b]", "in": { "a": { "type": "ask" }, "b": { "type": "ask" } }, "tip": "Yes when both are yes." },
+  { "op": "either", "group": "Logic", "name": "Or", "gives": "ask", "says": "[a] or [b]", "in": { "a": { "type": "ask" }, "b": { "type": "ask" } }, "tip": "Yes when at least one is yes." },
+  { "op": "not", "group": "Logic", "name": "Not", "gives": "ask", "says": "not [a]", "in": { "a": { "type": "ask" } }, "tip": "Turns yes into no, and no into yes." },
+
+  { "op": "join", "group": "Text", "name": "Join", "gives": "words", "says": "[a] then [b]", "in": { "a": { "type": "any", "start": "Level " }, "b": { "type": "any", "start": "1" } }, "tip": "Puts two things together as text. Leave a space at the end if you want one." },
+
+  { "op": "count", "group": "Game", "name": "Count", "gives": "number", "says": "how many [thing]", "in": { "thing": { "type": "thing" } }, "tip": "How many of them are in the game right now." },
+  { "op": "total", "group": "Game", "name": "Total", "gives": "number", "says": "total of every [each]", "in": { "each": { "type": "each" } }, "tip": "Adds it up for every one of them." },
+  { "op": "highest", "group": "Game", "name": "Highest", "gives": "number", "says": "highest of every [each]", "in": { "each": { "type": "each" } }, "tip": "The biggest one any of them has." },
+  { "op": "lowest", "group": "Game", "name": "Lowest", "gives": "number", "says": "lowest of every [each]", "in": { "each": { "type": "each" } }, "tip": "The smallest one any of them has." },
+  { "op": "seconds", "group": "Game", "name": "Seconds", "gives": "number", "says": "seconds since the start", "tip": "How long the game has been going." }
+]

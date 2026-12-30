@@ -5,7 +5,7 @@ import type { Coded, Draft, Memo, Memory, Note, Play, Tool } from './types'
 
 const PAGE = `<!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1"><body><script type="module">import { start } from 'kits/maker'; start()</script></body></html>`
 
-export interface Told { type: 'hello' | 'open' | 'trouble' | 'tested' | 'picked' | 'placed' | 'pulse' | 'stopped' | 'over' | 'rehearsed'; [k: string]: any }
+export interface Told { type: 'hello' | 'open' | 'trouble' | 'tested' | 'picked' | 'placed' | 'pulse' | 'stopped' | 'over' | 'rehearsed' | 'values'; [k: string]: any }
 
 /** Starts the engine in a frame. `stop` ends it. */
 export function engine(frame: HTMLIFrameElement, hear: (t: Told) => void) {
@@ -45,7 +45,7 @@ export function readyNotes(notes: Note[]) {
   return out
 }
 
-/** All that a game keeps track of. The first block to mention something says how it starts, unless the child has. */
+/** All that a game keeps track of: what the child made, then what their blocks brought. The first block to mention something says how it starts, unless the child has. */
 export function memoryOf(play: Play, parts: { key: string; name: string }[], tools: Pick<Tool, 'op' | 'remembers'>[], notes: Note[]): Memory[] {
   const by = new Map(tools.map((t) => [t.op, t]))
   const used = new Set<string>()
@@ -54,6 +54,7 @@ export function memoryOf(play: Play, parts: { key: string; name: string }[], too
     const [kind, name] = b.op.split('.')
     if (kind === 'g' && name) used.add(`game.${name}`)
     else if (kind === 'v' && name) used.add(`${String(b.with?.who)}.${name}`)
+    if (b.op !== 'effect' && typeof b.with?.var === 'string') used.add(b.with.var)
     for (const m of by.get(b.op)?.remembers ?? []) used.add(`${m.of === 'game' ? 'game' : String(b.with?.[m.of])}.${m.name}`)
     if (b.op === 'effect' || b.op === 'check') for (const n of notes) if (n.text.trim() === String(b.with?.text ?? '').trim()) for (const m of n.remembers) {
       const key = m.of === 'game' ? 'game' : parts.find((p) => p.name === m.of)?.key
@@ -61,11 +62,19 @@ export function memoryOf(play: Play, parts: { key: string; name: string }[], too
     }
   }
   const out = new Map<string, Memory>()
+  // Theirs come first, so a block that counts the same thing uses the one they made.
+  for (const v of play.variables ?? []) {
+    const of = v.of === 'game' ? 'game' : parts.find((p) => p.key === v.of)?.name
+    const key = `${v.of}.${v.id}`
+    if (of) out.set(key, { key, part: v.of, of, name: v.id, label: v.name, type: v.type, start: v.start, show: v.show, used: true, mine: true, ...(v.steps && { steps: v.steps }) })
+  }
+  for (const v of play.variables ?? []) for (const s of v.steps ?? []) for (const g of Object.values(s.in)) if (typeof g === 'object' && 'var' in g) used.add(g.var)
+    else if (typeof g === 'string' && s.in.each === g) used.add(g)
   const add = (part: string, of: string, m: Memo, show = true) => {
     const key = `${part}.${m.name}`
     if (out.has(key)) return
     const mine = play.memory[key]
-    out.set(key, { key, part, of, name: m.name, label: m.label, start: mine?.start ?? m.start, used: used.has(key), show: used.has(key) && (mine?.show ?? show) })
+    out.set(key, { key, part, of, name: m.name, label: m.label, type: 'number', mine: false, start: mine?.start ?? m.start, used: used.has(key), show: used.has(key) && (mine?.show ?? show) })
   }
   for (const m of old) for (const p of m.of === 'game' ? [{ key: 'game', name: 'game' }] : parts.filter((p) => p.name === m.of)) add(p.key, p.name, m, m.show)
   for (const m of tools.flatMap((t) => t.remembers)) for (const p of m.of === 'game' ? [{ key: 'game', name: 'game' }] : parts) add(p.key, p.name, m)

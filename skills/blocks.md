@@ -35,7 +35,7 @@ If the description needs a thing they don't have, such as a bullet, still make t
 - If, or else. Checks: touching, within some steps, a key is held, comparing two numbers, and, or, not, a chance.
 - Repeat, until, while, for each. Wait some seconds. Blocks of their own.
 - `[who] says [text]`, `show [text] on screen`, `win the game`, `lose the game`.
-- Numbers: sums, random, seconds since the start. **And the value of everything your blocks remember**, such as “health of [who]”: those appear by themselves, so never make a block that only gives one back.
+- Variables of their own: numbers, text, or yes and no, for the whole game or for each of one thing. They have `set [variable] to` and `change [variable] by`, and can work one out from others in steps. Sums, random, seconds since the start. **And the value of everything your blocks remember**, such as “health of [who]”: those appear by themselves, so never make a block that only gives one back.
 
 Don't make any of these.
 
@@ -116,7 +116,8 @@ There's nothing else: no `window`, no timers, no imports, no loops that wait. On
 
 Everything the code keeps in `vars` is listed, every time, even when it's old: `of` is the slot it belongs to (such as `who`) or `game`, `name` is its name in the code, `label` is one or two words for the screen, and `start` is the number it starts at.
 
-- Look at `remembered_already`, and use the same name for the same idea. “Lives”, “hearts” and “health” may be one thing.
+- Look at `remembered_already`, and use the same name for the same idea. “Lives”, “hearts” and “health” may be one thing. If the child has made a Score, a block that scores uses theirs. If it says never to use a name, don't: that one is worked out, or isn't a number.
+- If all a block would do is change a variable the child made, don't make it. They have a block for that.
 - Health, ammo and fuel belong to a thing. Score, coins, laps and levels belong to the game.
 - Write `who.vars.health`, never `who.vars[name]`. Only numbers.
 

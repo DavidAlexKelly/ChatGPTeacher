@@ -29,7 +29,7 @@
     error = ''
     try {
       const g = await api<{ kit: Kit; play: Partial<Play>; parts: Coded[]; tools: Tool[]; notes: Note[] }>('GET', `/mentor/makes/${m.id}`)
-      game = { ...g, play: { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, done: [], ...g.play } }
+      game = { ...g, play: { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, variables: [], done: [], ...g.play } }
       runs++
     } catch (e) {
       error = (e as Error).message

@@ -14,6 +14,8 @@ const NEAR = 0.15
 const DOTS = 50 // How many of a drawing's dots make one step.
 const HELD_TRIES = 20
 const LISTED = new Set(['hit', 'apart', 'touching', 'near'])
+const ASKS = new Set(['touching', 'near', 'down', 'compare', 'same', 'truth', 'both', 'either', 'not', 'chance', 'check'])
+const LONGEST_WORDS = 200
 const RAD = Math.PI / 180
 
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
@@ -436,7 +438,8 @@ canvas{touch-action:none;display:block}
   let kit = { view: '3d', sky: '#9fd8ff', ground: '#6fbf6a' }
   let art
   let play = { places: [], board: [], tricks: [], looks: {} }
-  /** What the game keeps track of: { part, of, name, label, start, show, used }. */
+  /** What the game keeps track of: { key, part, of, name, label, type, start, show, used, steps }.
+   * The type is number, words or ask. One with steps is worked out, not kept. */
   let memory = []
   /** The blocks the AI made, by op: { slots, kind, again, f }. */
   let tools = new Map()
@@ -474,6 +477,103 @@ canvas{touch-action:none;display:block}
     if (told.has(line) || told.size > 30) return
     told.add(line)
     tell('trouble', { text: String(text).slice(0, 300), part, block })
+  }
+
+  // ---- variables ----
+
+  const BLANK = { number: 0, words: '', ask: false }
+  /** A value as the type a variable has. */
+  function as(type, v) {
+    if (type === 'words') return tidy(v ?? '').slice(0, LONGEST_WORDS)
+    if (type === 'ask') return v === true || (typeof v === 'string' ? ['yes', 'true'].includes(v.trim().toLowerCase()) : !!v)
+    return num(v)
+  }
+  const alike = (a, b) => tidy(a).trim().toLowerCase() === tidy(b).trim().toLowerCase()
+  const known = (key) => memory.find((m) => `${m.part}.${m.name}` === key)
+  /** Gives somebody, or the game, a variable. One that's worked out can be read and never changed. */
+  function equip(on, m, it = null) {
+    const now = Object.getOwnPropertyDescriptor(on, m.name)
+    if (m.steps) Object.defineProperty(on, m.name, { get: () => work(m, it), set() {}, configurable: true, enumerable: true })
+    else if (!now || now.get || (m.type && typeof now.value !== typeof BLANK[m.type])) Object.defineProperty(on, m.name, { value: m.start, writable: true, configurable: true, enumerable: true })
+  }
+  /** What a variable is now. For one that belongs to a thing, it's that of `it`, or of the nearest. */
+  function read(key, it) {
+    const m = known(key)
+    if (!m) return undefined
+    if (m.part === 'game') return m.steps ? work(m, it) : vars[m.name]
+    const who = it?.kind.key === m.part ? it : it ? nearest(it, those(m.part)) : those(m.part)[0]
+    if (!who) return BLANK[m.type ?? 'number']
+    return m.steps ? work(m, who) : who.me.vars[m.name]
+  }
+  /** What's been worked out so far, so that one used in many places is only worked out once. */
+  let worked = null
+  /** Works a variable out, a step at a time. `out` gets what each step gave. */
+  function work(m, it, out) {
+    const first = !worked
+    if (first) worked = new Map()
+    const mine = worked.get(m) ?? worked.set(m, new Map()).get(m)
+    // One that needs itself gets a blank, instead of going round for ever.
+    if (mine.has(it)) { const v = mine.get(it); if (first) worked = null; return v }
+    mine.set(it, BLANK[m.type ?? 'number'])
+    try {
+      const got = new Map()
+      let last
+      for (const s of m.steps) {
+        const gap = (name) => { const v = s.in?.[name]; return v && typeof v === 'object' ? ('step' in v ? got.get(v.step) : read(v.var, it)) : v }
+        last = step(s, gap)
+        got.set(s.id, last)
+        out?.push(last)
+      }
+      const v = as(m.type ?? 'number', last)
+      mine.set(it, v)
+      return v
+    } finally {
+      if (first) worked = null
+    }
+  }
+  /** One step. They're listed in app/src/maker/steps.json. */
+  function step(s, gap) {
+    const [n, yes] = [(k) => num(gap(k)), (k) => as('ask', gap(k))]
+    const every = () => { const m = known(gap('each')); return m ? those(m.part).map((i) => num(read(gap('each'), i))) : [] }
+    const most = (all, pick) => (all.length ? all.reduce((a, b) => pick(a, b)) : 0)
+    const out = (() => {
+      switch (s.op) {
+        case 'add': return n('a') + n('b')
+        case 'subtract': return n('a') - n('b')
+        case 'multiply': return n('a') * n('b')
+        case 'divide': return n('b') ? n('a') / n('b') : 0
+        case 'round': return { up: Math.ceil, down: Math.floor }[gap('way')]?.(n('a')) ?? Math.round(n('a'))
+        case 'smallest': return Math.min(n('a'), n('b'))
+        case 'largest': return Math.max(n('a'), n('b'))
+        case 'keep': return clamp(n('a'), Math.min(n('low'), n('high')), Math.max(n('low'), n('high')))
+        case 'if': return as(s.as ?? 'number', yes('test') ? gap('then') : gap('else'))
+        case 'compare': return than(n('a'), gap('sign'), n('b'))
+        case 'same': return alike(gap('a'), gap('b'))
+        case 'both': return yes('a') && yes('b')
+        case 'either': return yes('a') || yes('b')
+        case 'not': return !yes('a')
+        case 'join': return as('words', tidy(gap('a')) + tidy(gap('b')))
+        case 'count': return those(gap('thing')).length
+        case 'total': return every().reduce((a, b) => a + b, 0)
+        case 'highest': return most(every(), Math.max)
+        case 'lowest': return most(every(), Math.min)
+        case 'seconds': return clock
+      }
+    })()
+    return typeof out === 'number' ? num(out) : out
+  }
+  const than = (a, sign, b) => { const same = Math.abs(a - b) < 1e-6; return sign === '=' ? same : !same && (sign === '>' ? a > b : a < b) }
+  /** The one they're editing, before it's kept. */
+  let watching = null
+  /** What every variable is right now, and what each step of the one being edited gives. */
+  function report() {
+    const now = {}
+    for (const m of memory) now[`${m.part}.${m.name}`] = m.part === 'game' || those(m.part).length ? read(`${m.part}.${m.name}`, null) : null
+    const steps = []
+    let result = null
+    const d = watching.draft
+    if (d?.steps) result = work(d, d.part === 'game' ? null : those(d.part)[0] ?? null, steps)
+    tell('values', { now, steps, result })
   }
 
   // ---- parts ----
@@ -519,8 +619,8 @@ canvas{touch-action:none;display:block}
       remove() { it.gone = true },
       get gone() { return it.gone },
     }
-    for (const m of memory) if (m.part === kind.key) me.vars[m.name] = m.start
     const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false }
+    for (const m of memory) if (m.part === kind.key) equip(me.vars, m, it)
     whose.set(me, it)
     remember(it)
     return it
@@ -580,7 +680,8 @@ canvas{touch-action:none;display:block}
     for (const el of over.querySelectorAll('.say')) el.remove()
     all = []
     for (const el of over.querySelectorAll('.badge, .news')) el.remove()
-    vars = Object.fromEntries(memory.filter((m) => m.part === 'game').map((m) => [m.name, m.start]))
+    vars = {}
+    for (const m of memory) if (m.part === 'game') equip(vars, m)
     later = []
     were = new Map()
     news = null
@@ -765,8 +866,10 @@ canvas{touch-action:none;display:block}
     switch (v.op) {
       case 'down': return down.has(w.key)
       case 'chance': return Math.random() * 100 < value(w.percent, cast)
-      case 'compare': { const [a, b] = [value(w.a, cast), value(w.b, cast)]; const same = Math.abs(a - b) < 1e-6; return w.sign === '=' ? same : !same && (w.sign === '>' ? a > b : a < b) }
-      default: return !!act(v, cast)
+      case 'compare': return than(value(w.a, cast), w.sign, value(w.b, cast))
+      case 'same': return alike(any(w.a, cast), any(w.b, cast))
+      case 'truth': return w.is === 'yes'
+      default: return kept(v) ? as('ask', held(v, cast)) : !!act(v, cast)
     }
   }
   /** Whether a check is true, and who made it true. */
@@ -782,14 +885,27 @@ canvas{touch-action:none;display:block}
     if (mine.length) return mine.includes(cast[0]) ? cast[0] : nearest(cast[0], mine)
     return (cast[0] ? nearest(cast[0], those(key)) : those(key)[0]) ?? cast.find((i) => i.kind.key === key) ?? nobody(key)
   }
+  /** Whether a block reads a variable: `g.score`, or `v.health` of somebody. */
+  const kept = (b) => /^[gv]\./.test(b.op)
+  function held(b, cast) {
+    const [kind, name] = b.op.split('.')
+    return kind === 'g' ? vars[name] : theOne(b.with?.who, cast).me.vars[name]
+  }
+  /** Whatever is in a slot that takes anything: a number, words, or yes and no. */
+  function any(v, cast) {
+    if (!v || typeof v !== 'object') return v ?? ''
+    if (kept(v)) { glowing.add(v.id); return held(v, cast) ?? '' }
+    if (v.op === 'join') { glowing.add(v.id); return as('words', tidy(any(v.with?.a, cast)) + tidy(any(v.with?.b, cast))) }
+    const [key, id] = v.op.split('.')
+    const kind = tools.get(v.op)?.kind ?? (id && kinds.get(key)?.about.blocks.find((m) => m.id === id)?.kind)
+    return ASKS.has(v.op) || kind === 'ask' ? check(v, cast).yes : value(v, cast)
+  }
   /** The number in a slot. */
   function value(v, cast) {
     if (!v || typeof v !== 'object') return num(v)
     glowing.add(v.id)
     const w = v.with ?? {}
-    const [kind, name] = v.op.split('.')
-    if (kind === 'g' && name) return num(vars[name])
-    if (kind === 'v' && name) return num(theOne(w.who, cast).me.vars[name])
+    if (kept(v)) return num(held(v, cast))
     switch (v.op) {
       case 'sum': { const [a, b] = [value(w.a, cast), value(w.b, cast)]; return num(w.sign === '-' ? a - b : w.sign === '*' ? a * b : w.sign === '/' ? (b ? a / b : 0) : a + b) }
       case 'random': return between(value(w.a, cast), value(w.b, cast))
@@ -837,7 +953,15 @@ canvas{touch-action:none;display:block}
         if (tool.kind === 'ask' && typeof out !== 'boolean') throw new Error('It must give back true or false.')
         return out
       }
-      if (b.op === 'say') return each(w.who, (it) => it.me.say(w.text))
+      if (b.op === 'say') return each(w.who, (it, cast) => it.me.say(any(w.text, cast)))
+      if (['set', 'setwords', 'setask', 'change'].includes(b.op)) {
+        const m = known(w.var)
+        if (!m || m.steps) return 0
+        const put = (on, cast) => { on[m.name] = b.op === 'change' ? num(on[m.name]) + value(w.by, cast) : as(m.type ?? 'number', b.op === 'setask' ? check(w.to, cast).yes : any(w.to, cast)) }
+        if (m.part === 'game') put(vars, cast)
+        else each(m.part, (it, cast) => put(it.me.vars, cast))
+        return 0
+      }
       if (b.op === 'effect' || b.op === 'check') return notes.get(`${b.op}|${String(w.text ?? '').trim()}`)?.(world(b, cast)) ?? false
       const [key, id] = b.op.split('.')
       if (!id || !kinds.has(key)) return false
@@ -855,7 +979,8 @@ canvas{touch-action:none;display:block}
   /** Puts right any number that isn't one. */
   function sane(b) {
     for (const it of all) if (!mend(it, it.was)) trouble(`It gave ${it.kind.name} a place, speed or size that isn't a number.`, '', b.id)
-    for (const m of memory) for (const [v, who] of m.part === 'game' ? [[vars, 'the game']] : those(m.part).map((i) => [i.me.vars, i.kind.name])) {
+    for (const m of memory) if (!m.steps) for (const [v, who] of m.part === 'game' ? [[vars, 'the game']] : those(m.part).map((i) => [i.me.vars, i.kind.name])) {
+      if (m.type && m.type !== 'number') { v[m.name] = as(m.type, v[m.name]); continue }
       if (typeof v[m.name] === 'number' ? Number.isFinite(v[m.name]) : v[m.name] !== undefined && typeof v[m.name] !== 'object') continue
       trouble(`${m.label} of ${who} stopped being a number.`, '', b.id)
       v[m.name] = m.start
@@ -944,7 +1069,7 @@ canvas{touch-action:none;display:block}
           for (const h of heads('trick', (t) => t.trick === w.trick).slice(0, 1)) { glowing.add(h.id); yield* run(list(h), cast, deep + 1) }
           break
         }
-        case 'show': news = { text: tidy(w.text).slice(0, 120), until: clock + 2 }; break
+        case 'show': news = { text: tidy(any(w.text, cast)).slice(0, 120), until: clock + 2 }; break
         case 'win': end(true, 'You win!'); break
         case 'lose': end(false, 'Game over'); break
         default: act(b, cast)
@@ -1236,7 +1361,7 @@ canvas{touch-action:none;display:block}
     tryEnds = clock + 1.6
     const tool = tools.get(block.op)
     const [key, move] = block.op.split('.')
-    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show'].includes(block.op) ? 'do' : '')
+    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show', 'set', 'setwords', 'setask', 'change'].includes(block.op) ? 'do' : '')
     if (kind !== 'do') return
     thread(block, cast, (function* () { for (let n = often || tool?.again || kinds.get(key)?.about.blocks.find((b) => b.id === move)?.held ? HELD_TRIES : 1; n > 0; n--) { yield* run([block], cast); yield } })())
   }
@@ -1260,7 +1385,7 @@ canvas{touch-action:none;display:block}
           mode = 'trying'
           for (const k of kinds.values()) if (!those(k.key).length) join(k.key, { x: 3, y: 0 })
           // Something to undo first, so "stop" and "show" have work to do.
-          if (stirred) for (const it of all) { Object.assign(it.me, { speed: 5, rise: 4, size: 2, glow: '#ff0000', visible: false }); it.me.x += 2; for (const k in it.me.vars) it.me.vars[k] += 3 }
+          if (stirred) for (const it of all) { Object.assign(it.me, { speed: 5, rise: 4, size: 2, glow: '#ff0000', visible: false }); it.me.x += 2; for (const k in it.me.vars) if (typeof it.me.vars[k] === 'number') it.me.vars[k] += 3 }
           hush = 0
         }
         /** All that happens in a while, step by step, since a shake ends where it began. */
@@ -1357,7 +1482,7 @@ canvas{touch-action:none;display:block}
 
   // ---- the clock ----
 
-  const tally = () => memory.filter((m) => m.used).map((m) => [m.part === 'game' ? m.label : `${m.of}’s ${m.label}`, m.part === 'game' ? vars[m.name] : those(m.part)[0]?.me.vars[m.name]]).filter(([, v]) => typeof v === 'number')
+  const tally = () => memory.filter((m) => m.used).map((m) => [m.part === 'game' ? m.label : `${m.of}’s ${m.label}`, m.part === 'game' ? vars[m.name] : those(m.part)[0]?.me.vars[m.name]]).filter(([, v]) => v !== undefined)
   let before = performance.now()
   let spoke = 0
   function frame(now) {
@@ -1396,7 +1521,10 @@ canvas{touch-action:none;display:block}
     const places = JSON.stringify([play.places, play.looks, memory]) !== JSON.stringify([next.places, next.looks, m.memory ?? memory])
     play = next
     await understand(m)
-    for (const m of memory) for (const v of m.part === 'game' ? [vars] : those(m.part).map((i) => i.me.vars)) v[m.name] ??= m.start
+    for (const m of memory) {
+      if (m.part === 'game') equip(vars, m)
+      else for (const i of those(m.part)) equip(i.me.vars, m, i)
+    }
     if (mode === 'still' || mode === 'trying') { if (places || mode === 'trying') still(); return }
     if (mode !== 'playing') return
     const now = new Map()
@@ -1459,6 +1587,12 @@ canvas{touch-action:none;display:block}
       else if (m.maker === 'still') still()
       else if (m.maker === 'try') tryOut(m.block)
       else if (m.maker === 'look') { if (view.part !== m.part) { view.pan = { x: 0, y: 0 }; view.zoom = 1 } view.part = m.part; view.place = m.place ?? '' }
+      else if (m.maker === 'watch') {
+        // By a timer, since a game that's out of sight, as on a phone, isn't drawn.
+        clearInterval(watching?.timer)
+        watching = m.on ? { draft: m.draft, timer: setInterval(report, 150) } : null
+        if (watching) report()
+      }
       else if (m.maker === 'zoom') view.zoom = clamp(view.zoom * m.by, 0.3, 4)
     } catch (err) { trouble(err.message, m.part?.key ?? '') }
   }

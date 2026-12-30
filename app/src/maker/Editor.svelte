@@ -4,18 +4,19 @@
   import { setAround, show, take, theme, type Around } from './blocks'
   import type { Stack } from './types'
 
-  let { around, stacks, stamp, narrow, onchange, ontry, onnames, onfeature }: {
+  let { around, stacks, stamp, narrow, onchange, ontry, onnames, onvariables, onfeature }: {
     around: Around; stacks: Stack[]
     /** Changes when `stacks` came from somewhere else and must be shown again. */
     stamp: string
     narrow: boolean
-    onchange: (s: Stack[]) => void; ontry: (block: string) => void; onnames: () => void; onfeature: () => void
+    onchange: (s: Stack[]) => void; ontry: (block: string) => void; onnames: () => void; onvariables: (make: boolean) => void; onfeature: () => void
   } = $props()
   let box: HTMLDivElement
   let ws: Blockly.WorkspaceSvg | null = null
   let ready = $state(false)
   let showing = ''
   let tricks = 0
+  let vars = 0
   let news = 0
   let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -54,6 +55,8 @@
     })
     w.registerButtonCallback('tricks', onnames)
     w.registerButtonCallback('feature', onfeature)
+    w.registerButtonCallback('variable', () => onvariables(true))
+    w.registerButtonCallback('variables', () => onvariables(false))
     const fit = new ResizeObserver(() => Blockly.svgResize(w))
     fit.observe(box)
     ready = true
@@ -70,13 +73,17 @@
       // A block they've just named is there to pick up straight away.
       const made = showing !== '' && now.tricks.length > tricks
       tricks = now.tricks.length
+      // So is a variable.
+      const mine = now.vars.filter((v) => v.mine).length
+      const kept = showing !== '' && mine > vars
+      vars = mine
       // So are the blocks they've just asked for.
       const fresh = showing !== '' && !!now.news && now.news.id > news
       news = now.news?.id ?? 0
       ws.updateToolbox(setAround(now))
       // It closes after each block, to leave room.
       ;(ws.getFlyout() as Blockly.Flyout | null)?.setAutoClose(true)
-      if (fresh || made || open) pull(fresh ? 'New' : made ? 'My blocks' : open!)
+      if (fresh || made || kept || open) pull(fresh ? 'New' : made ? 'My blocks' : kept ? 'Variables' : open!)
       if (showing !== s) {
         showing = ''
         show(ws, stacks)

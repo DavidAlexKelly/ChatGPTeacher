@@ -10,6 +10,7 @@ pub mod safety;
 pub mod text;
 pub mod tools;
 pub mod tweak;
+pub mod variables;
 
 /// Something that isn't allowed, worded for whoever tried it.
 #[derive(Debug, Clone, PartialEq, Eq)]

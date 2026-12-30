@@ -6,13 +6,28 @@ export interface Place { id: string; part: string; x: number; y: number; directi
 export interface Named { id: string; name: string }
 export interface Look { colours?: Record<string, string>; size?: number }
 export interface Setting { start?: number; show?: boolean }
+/** What a variable can hold. `ask` is yes or no. */
+export type Holds = 'number' | 'words' | 'ask'
+/** What's in a gap of a step: something typed or picked, a variable by its key, or what an earlier step gave. */
+export type Gap = string | number | boolean | { var: string } | { step: string }
+/** One step of a variable that's worked out. They're listed in steps.json. `as` is what an if gives. */
+export interface Step { id: string; op: string; in: Record<string, Gap>; as?: Holds }
+/** A variable the child made. Its id is its name in the code, and never changes. */
+export interface Variable {
+  id: string; name: string; type: Holds
+  /** `game`, or the key of the thing that each has its own. */
+  of: string
+  start: number | string | boolean; show: boolean
+  /** Only when it's worked out. The last step is its value. */
+  steps?: Step[]
+}
 /** The game as the child has put it together. The same as `Play` in crates/core/src/maker.rs. */
 export interface Play {
   places: Place[]
   /** Parts that have been put in the game once, so they aren't again. */
   placed: string[]
   board: Stack[]
-  tricks: Named[]; looks: Record<string, Look>; memory: Record<string, Setting>; done: number[]
+  tricks: Named[]; looks: Record<string, Look>; memory: Record<string, Setting>; variables: Variable[]; done: number[]
 }
 /** A gap in a block the AI made. */
 export interface Slot { name: string; takes: 'thing' | 'number' | 'choice'; start: string; options: string[] }
@@ -28,8 +43,10 @@ export interface Feature {
 }
 /** Words from before there were blocks for things to do, and what they became. */
 export interface Note { text: string; check: boolean; clear: string; code: string; remembers: (Memo & { show?: boolean })[] }
-/** Something the game keeps track of, such as `p3.health`. `used` when a block on the board does. */
-export interface Memory { key: string; part: string; of: string; name: string; label: string; start: number; show: boolean; used: boolean }
+/** Something the game keeps track of, such as `p3.health`. `used` when a block on the board does, and `mine` when the child made it. */
+export interface Memory { key: string; part: string; of: string; name: string; label: string; type: Holds; start: number | string | boolean; show: boolean; used: boolean; mine: boolean; steps?: Step[] }
+/** What variables are worth right now, and what each step of the one being changed gives. */
+export interface Live { now: Record<string, unknown>; steps: unknown[]; result: unknown }
 export interface Input { name: string; start: number | string; min?: number; max?: number; options?: string[] }
 export interface PartBlock { id: string; says: string; kind: 'do' | 'ask' | 'number'; held: boolean; inputs?: Input[]; tip: string }
 export interface About {
