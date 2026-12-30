@@ -551,3 +551,48 @@ test('a ready-made body passes the test in every view', async ({ page }) => {
     expect((await s.said('tested'))[0].errors).toEqual([])
   }
 })
+
+test('a key held all along works as soon as the check comes true, whatever happened to the window', async ({ page }) => {
+  const { kit } = kitOf('kart')
+  const parts = [thing('Sucker'), thing('Squirrel')]
+  const places = [{ id: 's', part: 'Sucker', x: 0, y: 0, direction: 90 }, { id: 'q', part: 'Squirrel', x: 14, y: 0, direction: 0 }]
+  const near = (steps: number) => ({ test: b('near', { a: 'Sucker', steps, b: 'Squirrel' }) })
+  const pull = (speed: number) => [does(`one('Squirrel').goTowards(one('Sucker'), ${speed} * step)`), count('pulls')]
+  const board = [
+    on(b('hold', { key: 'space' }, [b('if', near(3), pull(4)), b('elseif', near(6), pull(2)), b('elseif', near(9), pull(1))])),
+    on(b('hold', { key: 'right' }, [does("one('Sucker').x += 5 * step")])),
+  ]
+  const s = await stage(page, { kit, parts, play: setup({ places, board }), notes, memory: [game('pulls')] })
+  const pulls = async () => (await s.peek()).vars.pulls
+  const focus = () => page.evaluate(() => document.querySelector('iframe')!.focus())
+  // Out of range when it's pressed, then they walk into range.
+  await s.tell({ maker: 'go' })
+  await focus()
+  await page.keyboard.down('Space')
+  await page.waitForTimeout(300)
+  expect(await pulls()).toBe(0)
+  await page.keyboard.down('ArrowRight')
+  await expect.poll(pulls).toBeGreaterThan(5)
+  await page.keyboard.up('ArrowRight')
+  // Held while the game starts again. No key is pressed anew.
+  await s.tell({ maker: 'go' })
+  await page.waitForTimeout(300)
+  await page.keyboard.down('ArrowRight')
+  await expect.poll(pulls).toBeGreaterThan(5)
+  await page.keyboard.up('ArrowRight')
+  // The window looks away for a moment. The keyboard says it's still held.
+  await page.evaluate(() => { const i = document.body.appendChild(document.createElement('input')); i.focus() })
+  await page.waitForTimeout(200)
+  const then = await pulls()
+  await page.waitForTimeout(200)
+  expect(await pulls()).toBe(then)
+  await focus()
+  await page.keyboard.down('Space') // Playwright sends this as a repeat, as it was never let go.
+  await expect.poll(pulls).toBeGreaterThan(then + 5)
+  // Let go is still let go.
+  await page.keyboard.up('Space')
+  await page.waitForTimeout(100)
+  const last = await pulls()
+  await page.waitForTimeout(200)
+  expect(await pulls()).toBe(last)
+})

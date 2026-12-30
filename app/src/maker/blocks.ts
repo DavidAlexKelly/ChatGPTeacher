@@ -40,7 +40,8 @@ const menu = (slot: Slot): Menu | (() => Menu) => {
     return all.length || missing.length ? [...all, ...missing] : ([[none, '']] as Menu)
   }
   if (slot.type === 'key') return KEYS
-  if (slot.type === 'pick') return slot.options!
+  // Ours say what's kept, then what's shown. Blockly wants them the other way round.
+  if (slot.type === 'pick') return slot.options!.map(([kept, shown]) => [shown, kept])
   if (slot.type === 'var') return of(() => around.vars.filter((v) => v.type === slot.of && !v.fixed).map((v) => [v.text, v.key]), '?')
   if (slot.type === 'part') return of(() => [...around.parts.filter((p) => !slot.of || p.key === slot.of).map((p): [string, string] => [p.name, p.key]), ...(slot.any ? [['anything', '*'] as [string, string]] : [])], '?')
   return of(() => around.tricks.map((v) => [v.name, v.id]), '?')
