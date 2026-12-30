@@ -87,6 +87,7 @@ export function rig3d(THREE, options) {
       for (const h of limbs.front) h.rotation.y = -g.steer * 0.45
       if (limbs.blob) { const s = Math.sin(g.t * 4 + g.walk) * (0.05 + 0.1 * g.go) * b - g.act * 0.3; limbs.blob.scale.set(W * (1 - s * 0.5), 0.85 * T * (1 + s), L * (1 - s * 0.5)) }
       inner.position.y = limbs.wheels.length ? 0 : Math.abs(Math.sin(g.walk)) * 0.06 * g.go * b * (1 - g.air) + (kind === 'boat' ? Math.sin(g.t * 1.5) * 0.05 : 0)
+      inner.position.z = me.arms ? 0 : -g.act * 0.25
       if (limbs.head) limbs.head.rotation.x = Math.sin(g.t * 1.5) * 0.04 + g.act * 0.3
     },
   })
@@ -111,6 +112,8 @@ export function rig2d(options) {
     draw(p, { under, over } = {}) {
       const g = me.now, n = clamp(Math.round(num(me.legs)), 0, 12), wings = num(me.wings, 0, 0, 10), tail = num(me.tail, 0, 0, 12), swing = Math.sin(g.walk) * 0.7 * g.go
       p.save(); p.scale(num(me.size, 1, 0.01, 50), num(me.size, 1, 0.01, 50)); under?.(p, g)
+      // With no arms to swing, it lunges.
+      if (!me.arms && g.act) p.translate(view === 'side' ? g.act * 0.25 : 0, view === 'side' ? 0 : -g.act * 0.25)
       const flap = Math.sin(g.t * (6 + g.go * 8)) * (0.3 + 0.4 * Math.max(g.go, g.air)), ride = VEHICLES.has(kind) || me.wheels
       if (view === 'top') {
         if (wings) for (const s of [-1, 1]) slab(p, s * (0.25 * W + wings * 0.4 * (ride ? 1 : 1 - Math.abs(flap) * 0.5)), 0, wings * 0.8 * (ride ? 1 : 1 - Math.abs(flap) * 0.5), 0.5, 0.1, 'second')

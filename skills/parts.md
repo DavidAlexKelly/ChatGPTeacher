@@ -39,6 +39,7 @@ export default { … }
 | `falls` | true if it drops to the ground when it's in the air, such as a person or a kart. Not a coin, cloud or bird |
 | `ground` | true for a flat floor others move across, such as a road or a pond. It's drawn underneath |
 | `turns` | How it shows its direction. `spin`: turns with it. `flip`: faces left or right (for people and animals seen from the side). `never`: always upright |
+| `moves` | How it feels when the child's blocks move it. One word: `car`, `drift`, `truck`, `hoverboat`, `boat`, `sled`, `floaty`, `heavy` or `bouncy`. It then sets off, slides, bobs or springs like one. Leave it out for people, coins, and anything that should move exactly as it's told |
 | `blocks` | Its moves. See below. `[]` is fine, and common |
 
 Each move:
@@ -62,8 +63,8 @@ A JavaScript module with one default export:
 
 ```js
 export default {
-  look({ THREE, colours, parts, canvas }) { return aThreeObject },   // for view 3d
-  draw(pen, me, { colours, parts, canvas }) { },                     // for view side or top
+  look({ THREE, colours, parts, canvas, rig }) { return aThreeObject },   // for view 3d
+  draw(pen, me, { colours, parts, canvas, rig }) { },                     // for view side or top
   animate(me, seconds) { },                                          // optional
   covers(x, y) { return true },                                      // optional
   blocks: { openMouth(me) { me.data.open = true } },                 // one for every id
@@ -73,6 +74,24 @@ export default {
 **`look`**, for `3d`, runs once for each copy. Build the model from simple Three.js shapes and return it. The front faces **-z**, right is +x, and the bottom is at y = 0. 1 unit is one step. Use `MeshStandardMaterial`. No lights, no cameras, no files or pictures from anywhere: draw textures on `canvas(width, height)`. Keep it under 20,000 triangles. Put anything that `animate` or a move changes into `parts`, such as `parts.wheels = []`. Later it's at `me.parts`.
 
 **`draw`**, for `side` and `top`, runs for every frame with a canvas 2D context. 50 dots are one step, so a part 2 wide is 100 dots across. In `side`, 0, 0 is the middle of its feet, up is **below zero**, and it faces right. In `top`, 0, 0 is its centre and it faces up. The engine has already moved, turned and scaled the canvas. Draw shapes, not emoji or pictures.
+
+**`rig`** makes a body that already walks, flaps, swims or rolls. Use it for anything alive and most vehicles: it's less to write and moves better than one made by hand. Then add what makes yours special.
+
+```js
+look({ THREE, colours, parts, rig }) {
+  const body = parts.body = rig({ preset: 'dog', body: colours.fur, skin: colours.fur, size: 0.8 })
+  const hat = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.4, 16), new THREE.MeshStandardMaterial({ color: colours.hat }))
+  hat.position.y = 0.35
+  body.spots.head.add(hat) // Or spots.hand, spots.back.
+  return body.object
+},
+animate(me, seconds) { me.parts.body?.animate(seconds, me) },
+```
+
+- Presets: person, robot, dog, cat, dinosaur, spider, bird, dragon, fish, slime, ghost, snake, car, truck, bike, boat, plane, rocket.
+- Change any of `size`, `long`, `wide`, `tall`, `legs`, `arms`, `wings`, `tail`, `wheels`, `head`, and the colours `body`, `skin`, `second`, `dark`, `eyes`. At size 1 a person is about 2 steps tall.
+- `body.act()` in a move swings, bites or waves.
+- In `draw`: `const body = parts.body ??= rig('cat'); body.draw(pen)`, then draw your extras on top. There are no `spots`.
 
 **`animate`** is only for how it looks: turning wheels, a swaying tail, fading a flash. `seconds` is the time since the last one. It must never change where the part is, how fast it goes or which way it faces.
 
@@ -89,7 +108,8 @@ All a move or `animate` gets. There's no way to reach the keys, the score or oth
 | `me.x`, `me.y` | Where it is, in steps. y is up in `side`, and away in `3d` and `top` |
 | `me.height` | How high off the ground, only in `3d` |
 | `me.direction` | Degrees. 0 is up or away, 90 is right |
-| `me.speed` | Steps a second, forwards. It may be moved without having a speed, so compare `me.x` and `me.y` with last time to see if it's walking |
+| `me.speedNow` | How fast it's really going, in steps a second, however it's being moved. Below 0 is backwards. Turn wheels and swing legs by this |
+| `me.speed` | The speed it's been given. It may be moved without one |
 | `me.rise` | Steps a second, upwards |
 | `me.onGround` | true when it's standing on something |
 | `me.size`, `me.visible`, `me.glow` | 1 is normal. `glow` is a colour or null |

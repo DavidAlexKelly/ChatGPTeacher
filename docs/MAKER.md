@@ -122,7 +122,7 @@ A variable that's in use can't be deleted, and one that needs itself is turned d
 | `skills/kit.md`, `parts.md`, `blocks.md`, `helper.md`, `maker-checker.md` | Choosing things, making them, making blocks, hints, and checking |
 | Database | `makes`, `parts`, `asks` (features described), `tools` (blocks made), `make_saves`, `talk`, `part_jobs`, and `words`, which only older games use |
 
-**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. If it moved by itself there'd be nothing left to make.
+**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. If it moved by itself there'd be nothing left to make. It can also have a feel, such as a boat's, chosen by the AI. The same "move forward" block then sets off gently and slides on, and goes just as far.
 
 **Blocks** are saved as plain data and the engine reads them directly. That's why they can glow, change while the game plays, and never freeze the app. Only what's inside a made block is code.
 

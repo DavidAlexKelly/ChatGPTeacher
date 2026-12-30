@@ -76,7 +76,7 @@ With `--demo` and a fresh database, this prints random logins instead of the kno
 | `crates/server` | Logins, storage, the teacher, the builder, their checks, and the API |
 | `skills` | How the AI teaches, builds and checks, in plain text |
 | `app/src` | The screens, in Svelte, and the sandbox that runs projects |
-| `app/kits` | Our own code that games are built on: the first-person kit, and the engine for the hands-off way |
+| `app/kits` | Our own code that games are built on: about 70 kits the AI builds from, and the engine for the hands-off way |
 | `app/src-tauri` | The Tauri window around them |
 
 The app only shows what the server sends. It has no key and no right answers, so changing it can't unlock a piece. The one thing the server takes the app's word for is whether a build ran without errors. [docs/PROJECT.md](docs/PROJECT.md) explains the design, and [docs/ROADMAP.md](docs/ROADMAP.md) what's left.
@@ -92,10 +92,36 @@ cargo build && cd app && npm run check && npm run build && npm run e2e
 ```
 
 ```bash
+cd app && npm test
+```
+
+```bash
 cd app && node e2e/desktop.mjs
 ```
 
 The browser tests need `npx playwright install chromium` once, or `CHROME` set to a Chromium you have. The last one builds a test copy of the desktop app and presses its buttons. Run it after the others, and on Linux put `xvfb-run -a` in front.
+
+`npm test` checks the kits on their own, without a browser. Run it after `npm run build`.
+
+## The kits, and what they save
+
+The AI builds from ready-made kits in `app/kits`, so it doesn't write the same driving, jumping or scoring code again. Children and mentors never see them. Two things show how they're doing:
+
+```bash
+cargo run --release -p club-server -- --kit-report
+```
+
+This says which kits builds used, and what the AI had to write itself. The second list is what to add next.
+
+```bash
+cargo run --release -p club-server --example kit_costs -- kit-costs
+```
+
+This builds 8 small games with the kits and again without, using the real AI, and prints the time, tokens and rough cost of each. It needs `ANTHROPIC_API_KEY` and spends money. To try only some, add names such as `kart frog`. Afterwards, test-run every file and get a picture of each:
+
+```bash
+cd app && TRY=../kit-costs npm run e2e -- try --trace off
+```
 
 ## Before real kids use it
 

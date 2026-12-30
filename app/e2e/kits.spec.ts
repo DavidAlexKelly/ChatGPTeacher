@@ -13,7 +13,7 @@ const strict = `<script>
   }
 </script>`
 
-for (const { name, code } of guides as { name: string; code: string }[])
+for (const { name, code } of guides)
   test(`example: ${name}`, async ({ page }) => {
     const html = page_(`${strict}<style>body{margin:0;overflow:hidden}</style><script type="module">\n${code}</script>`)
     expect(await fake(page, html, 'test')).toEqual([])

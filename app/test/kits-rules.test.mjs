@@ -214,3 +214,9 @@ test('paint fired along the ground from above still hits, and your own blocks jo
   const falls = projectiles({ preset: 'paint', life: 9 }); falls.fire({ x: 0, y: 1, z: 0, heading: 0 }); for (let i = 0; i < 60; i++) falls.update(1 / 60, []); assert.equal(falls.all.length, 0)
   const world = voxels({ size: 8, blocks: { candy: '#ff70a6' } }); assert(world.ground(3, 3) > 0); world.set(1, 20, 1, 'candy'); assert.equal(world.get(1, 20, 1), 'candy')
 })
+test('the server and the engine know the same ways to feel', async () => {
+  const { readFileSync } = await import('node:fs'), { FEELS } = await kit('vehicle')
+  const list = readFileSync(new URL('../../crates/core/src/maker.rs', import.meta.url), 'utf8').match(/pub const FEELS: &\[&str\] = &\[([^\]]*)\]/)[1]
+  assert.deepEqual([...list.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), Object.keys(FEELS).sort())
+  const told = readFileSync(new URL('../../skills/parts.md', import.meta.url), 'utf8'); for (const f of Object.keys(FEELS)) assert(told.includes(`\`${f}\``), f)
+})

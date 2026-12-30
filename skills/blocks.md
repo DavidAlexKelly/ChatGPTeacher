@@ -84,6 +84,11 @@ A thing is never null. It has:
 | `vars` | What it remembers, such as `who.vars.health` |
 | `forward(steps)`, `turn(degrees)` | At once |
 | `turnTo(thing)`, `distanceTo(thing)`, `touching(thing)` | |
+| `goTowards(thing, steps)` | That far towards it, round anything solid and never past it. For chasing and following |
+| `turnTowards(thing, degrees)` | Turns at most that much towards it |
+| `sees(thing)` | true if nothing solid is between them |
+| `throwTo(thing, high)` | Flies in an arc and comes down on it. `high` is how many steps up, 3 if left out. For a thing that falls, such as a ball or a frog. Others fly straight |
+| `speedNow` | How fast it's really going, in steps a second |
 | `goTo(x, y)`, `goTo(thing)`, `home()` | At once. `home` is where it started |
 | `say(words, seconds)`, `burst(colour, howMany)`, `sound(name)` | |
 | `remove()` | Takes it out of the game |
@@ -106,6 +111,7 @@ A thing is never null. It has:
 There's nothing else: no `window`, no timers, no imports, no loops that wait. One to five lines.
 
 - `again` blocks run about 30 times a second, so multiply by `step`: `who.forward(speed * step)`. Then the number in the block means steps a second.
+- Some things have a feel, such as a boat or a hoverboat: they set off gently and slide on. That's done for you, with `speed` and with `forward`. Never write sliding, gliding or skidding into a block.
 - 3 steps a second is slow, 6 is walking, 10 is fast, 20 is a racing car. Turning is about 120 degrees a second.
 - In `side`, left and right change `x` and set `direction` to 270 or 90, so it faces that way.
 - It must work with any thing in any slot, with 0, and with the same thing in two slots. Never divide by something that could be 0.

@@ -3,6 +3,10 @@
 // the AI writes: the parts (skills/parts.md), and what the child wrote in their
 // blocks (skills/blocks.md). The app outside sends messages in, and hears back.
 // See app/src/maker/Stage.svelte.
+import { clear } from 'kits/core'
+import { paths } from 'kits/paths'
+import { rig2d, rig3d } from 'kits/rigs'
+import { FEELS } from 'kits/vehicle'
 const STEP = 1 / 30
 const MOST_COPIES = 150
 const MOST_OPS = 20_000
@@ -134,7 +138,7 @@ async function make3d(home, kit) {
     build(kind, colours) {
       const group = new THREE.Group()
       const parts = {}
-      const look = kind.code.look({ THREE, colours, parts, canvas: canvasOf })
+      const look = kind.code.look({ THREE, colours, parts, canvas: canvasOf, rig: (o) => rig3d(THREE, o) })
       if (!look?.isObject3D) throw new Error("look() must return a Three.js object")
       group.add(look)
       group.traverse((o) => {
@@ -169,7 +173,7 @@ async function make3d(home, kit) {
       const at = (k) => was[k] + (me[k] - was[k]) * part
       let spin = me.direction - was.direction
       spin = ((spin + 540) % 360) - 180
-      model.group.position.set(at('x'), at('height') + (it.kind.about.ground ? 0.01 : 0), -at('y'))
+      model.group.position.set(at('x'), at('height') + (it.kind.about.ground ? 0.01 : 0) + it.float * me.size, -at('y'))
       model.group.rotation.y = -(was.direction + spin * part) * RAD
       model.group.scale.setScalar(Math.max(0.01, me.size))
       model.group.visible = me.visible && it !== this.eyes
@@ -281,7 +285,7 @@ function make2d(home, kit) {
   function paint(p, it, x, y, dir) {
     const { me, kind } = it
     p.save()
-    p.translate(x, y)
+    p.translate(x, side ? y - it.float * scale * me.size : y)
     const s = (scale / DOTS) * Math.max(0.01, me.size)
     p.scale(s, s)
     if (kind.about.turns === 'spin') p.rotate(dir * RAD)
@@ -299,7 +303,12 @@ function make2d(home, kit) {
     },
     build(kind, colours) {
       if (typeof kind.code.draw !== 'function') throw new Error('The part has no draw()')
-      return { colours, parts: {}, canvas: canvasOf }
+      // A ready-made body, drawn 50 dots to a step like everything else.
+      const rig = (o) => {
+        const body = rig2d({ ...(typeof o === 'string' ? { preset: o } : o), view: kit.view })
+        return { ...body, act: () => body.act(), animate: (seconds, how) => body.animate(seconds, how), draw(p) { p.save(); p.scale(DOTS, DOTS); try { body.draw(p) } finally { p.restore() } } }
+      }
+      return { colours, parts: {}, canvas: canvasOf, rig }
     },
     measure: () => null,
     /** Everything it draws, written down. */
@@ -310,10 +319,12 @@ function make2d(home, kit) {
         get: (t, k) => (typeof t[k] === 'function' ? (...a) => { said.push(k, ...a.map((x) => (typeof x === 'object' ? 'o' : typeof x === 'number' ? x.toFixed(2) : x))); return t[k](...a) } : t[k]),
         set: (t, k, v) => { said.push(k, typeof v === 'object' ? 'o' : v); t[k] = v; return true },
       })
-      const old = it.me.glow
+      const [old, float] = [it.me.glow, it.float]
       it.me.glow = null
+      it.float = 0
       paint(spy, it, 150, 150, it.me.direction)
       it.me.glow = old
+      it.float = float
       return said.join()
     },
     add() {}, drop() {}, place() {},
@@ -619,19 +630,67 @@ canvas{touch-action:none;display:block}
     const me = {
       x: num(at.x), y: num(at.y), height: num(at.height), direction: num(at.direction), speed: num(at.speed), rise: num(at.rise),
       size: clamp(num(at.size ?? look.size ?? 1), 0.05, 20), visible: true, onGround: !kind.about.falls || num(kit.view === 'side' ? at.y : at.height) <= 0, glow: null, data: {},
-      forward(n) { const r = me.direction * RAD; me.x += Math.sin(r) * num(n); if (kit.view !== 'side') me.y += Math.cos(r) * num(n) },
+      forward(n) {
+        const r = me.direction * RAD
+        // Something with a feel sets off gently and slides on, and gets just as far in the end.
+        const to = it.feel ? it.owed : me
+        to.x += Math.sin(r) * num(n)
+        if (kit.view !== 'side') to.y += Math.cos(r) * num(n)
+      },
+      /** How fast it's really going, whatever is moving it. */
+      get speedNow() { return it.going },
       turn(n) { me.direction += num(n) },
       sound(n) { it.noise++; if (!quiet) sound(n) },
       burst(colour, much) { it.noise++; if (!quiet && !it.gone) art.burst(it, colour, clamp(num(much ?? 24), 1, 60)) },
       say(words, seconds = 2) { it.noise++; it.saying = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
       // The rest is for what the child writes. Parts aren't told about it.
       name: kind.name, vars: {},
-      goTo(x, y) { if (typeof x === 'object') { me.x = num(x?.x); me.y = num(x?.y); me.height = num(x?.height) } else { me.x = num(x); me.y = num(y) } remember(it) },
-      home() { me.x = num(at.x); me.y = num(at.y); me.height = num(at.height); me.direction = num(at.direction); me.speed = me.rise = 0; remember(it) },
+      goTo(x, y) { if (typeof x === 'object') { me.x = num(x?.x); me.y = num(x?.y); me.height = num(x?.height) } else { me.x = num(x); me.y = num(y) } stop(it); remember(it) },
+      home() { me.x = num(at.x); me.y = num(at.y); me.height = num(at.height); me.direction = num(at.direction); me.speed = me.rise = 0; stop(it); remember(it) },
       turnTo(x, y) {
         const to = typeof x === 'object' ? x : { x, y }
         if (!to || (to.x === me.x && to.y === me.y)) return
         me.direction = side() ? (to.x < me.x ? 270 : 90) : Math.atan2(num(to.x) - me.x, num(to.y) - me.y) / RAD
+      },
+      /** Turns towards something, but only so far at once. */
+      turnTowards(o, most) {
+        const was = me.direction
+        me.turnTo(o)
+        if (side()) return
+        const gap = ((me.direction - was + 540) % 360 + 360) % 360 - 180
+        me.direction = was + clamp(gap, -Math.abs(num(most)), Math.abs(num(most)))
+      },
+      /** Goes towards something, round anything solid, and never past it. */
+      goTowards(o, n) {
+        if (!o || !num(n)) return
+        if (num(n) < 0) { me.turnTo(o); me.forward(n); return }
+        const to = way(it, o)
+        const far = side() ? Math.abs(num(to.x) - me.x) : Math.hypot(num(to.x) - me.x, num(to.y) - me.y)
+        if (far < 1e-3) return
+        me.turnTo(to)
+        me.forward(Math.min(num(n), far))
+      },
+      /** Is there nothing solid between them? */
+      sees: (o) => !!o && !o.gone && clear(flat(me), flat(o), walls(it, o)),
+      /** Throws it, so that it comes down on something. */
+      throwTo(o, high = 3) {
+        if (!o) return
+        const up = side() ? 'y' : 'height'
+        const far = side() ? Math.abs(num(o.x) - me.x) : Math.hypot(num(o.x) - me.x, num(o.y) - me.y)
+        const climb = kit.view === 'top' ? 0 : num(o[up]) - me[up]
+        me.turnTo(o)
+        let seconds = far / 15
+        if (kit.view !== 'top' && kind.about.falls) {
+          const pull = GRAVITY * (it.feel?.fall ?? 1)
+          const peak = Math.max(num(high), climb + 0.5, 0.3)
+          me.rise = Math.sqrt(2 * pull * peak)
+          seconds = me.rise / pull + Math.sqrt((2 * (peak - climb)) / pull)
+          me.rise += (pull * STEP) / 2
+          it.thrown = true
+        } else me.rise = seconds > 0.05 ? climb / seconds : 0
+        me.speed = Math.min(FAST, far / Math.max(seconds, STEP))
+        // It's thrown, so it's at full speed straight away.
+        if (it.feel) { const slip = me.speed * STEP / (1 - Math.exp(-it.feel.go * STEP)) - me.speed * STEP, r = me.direction * RAD; Object.assign(it.owed, { x: Math.sin(r) * slip, y: side() ? 0 : Math.cos(r) * slip }) }
       },
       distanceTo: (o) => (o ? Math.hypot(me.x - num(o.x), me.y - num(o.y), me.height - num(o.height)) : 9999),
       touching: (o) => { const b = whose.get(o); return !!b && touching(it, b) },
@@ -639,13 +698,43 @@ canvas{touch-action:none;display:block}
       remove() { it.gone = true },
       get gone() { return it.gone },
     }
-    const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false }
+    const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false, feel: FEELS[kind.about.moves] ?? null, owed: { x: 0, y: 0 }, going: 0, float: FEELS[kind.about.moves]?.hover ?? 0, bob: Math.random() * 6, thrown: false }
     for (const m of memory) if (m.part === kind.key) equip(me.vars, m, it)
     whose.set(me, it)
     remember(it)
     return it
   }
   const whose = new WeakMap()
+  const stop = (it) => { it.owed.x = it.owed.y = it.going = 0; it.thrown = false; it.way = null }
+  // The kits it uses have z towards you, where this has y away.
+  const flat = (p) => ({ x: num(p.x), z: -num(p.y) })
+  /** Solid things that could be in the way of `it`, but not `to`. */
+  function walls(it, to = null, more = 0) {
+    const tall = sized(it).t
+    return all.filter((s) => s !== it && s.me !== to && s.kind.about.solid && !s.gone && s.me.visible && (side() || kit.view === 'top' || (it.me.height < s.me.height + sized(s).t && it.me.height + tall > s.me.height))).map((s) => {
+      const q = sized(s)
+      return side() ? { x: s.me.x, z: -(s.me.y + q.t / 2), w: q.w, d: q.t } : { ...flat(s.me), w: q.w + more, d: q.l + more, turn: -s.me.direction * RAD }
+    })
+  }
+  /** The next place to go to on the way to something. */
+  function way(it, to) {
+    const { me } = it
+    if (side()) return to
+    const p = sized(it), room = Math.min(p.w, p.l) / 2
+    const fat = walls(it, to, room * 1.8)
+    if (!fat.length || clear(flat(me), flat(to), fat)) { it.way = null; return to }
+    if (!it.way || clock - it.way.at > 0.6 || Math.hypot(it.way.x - num(to.x), it.way.y - num(to.y)) > 2) {
+      const edge = 10 + room * 2
+      const [left, back] = [Math.min(me.x, num(to.x)) - edge, Math.min(-me.y, -num(to.y)) - edge]
+      const [wide, deep] = [Math.abs(me.x - num(to.x)) + edge * 2, Math.abs(me.y - num(to.y)) + edge * 2]
+      const cell = Math.max(0.5, Math.max(wide, deep) / 60)
+      const map = paths({ x: left, z: back, wide, deep, cell, margin: room, walls: walls(it, to).filter((w) => w.x > left - 80 && w.x < left + wide + 80) })
+      it.way = { at: clock, x: num(to.x), y: num(to.y), list: map.find(flat(me), flat(to))?.slice(1) ?? [] }
+    }
+    const { list } = it.way
+    while (list.length > 1 && (Math.hypot(list[0].x - me.x, -list[0].z - me.y) < 0.3 || clear(flat(me), list[1], fat))) list.shift()
+    return list.length > 1 || (list.length && it.way) ? { x: list[0].x, y: -list[0].z } : to
+  }
   function spawn(kind, at) {
     const it = being(kind, at)
     const colours = { ...kind.about.colours, ...play.looks[kind.key]?.colours }
@@ -772,18 +861,54 @@ canvas{touch-action:none;display:block}
   const nearest = (it, some) => [...some].filter((i) => i !== it).sort((a, b) => gap(it, a) - gap(it, b))[0]
   const gap = (a, b) => Math.hypot(a.me.x - b.me.x, a.me.y - b.me.y, a.me.height - b.me.height)
 
+  /** Moves something with a feel by some of what it owes, and turns the rest to face its way. */
+  function slide(it) {
+    const { me, feel, owed } = it
+    const r = me.direction * RAD, [a, b] = [Math.sin(r), Math.cos(r)]
+    const all = Math.hypot(owed.x, owed.y)
+    if (all < 1e-4) { owed.x = owed.y = 0; return }
+    const across = side() ? 0 : (owed.x * b - owed.y * a) * Math.exp(-feel.grip * STEP)
+    const along = (owed.x * a + owed.y * b < 0 ? -1 : 1) * Math.sqrt(Math.max(0, all * all - across * across))
+    const x = side() ? owed.x : along * a + across * b, y = side() ? 0 : along * b - across * a
+    const part = 1 - Math.exp(-feel.go * STEP)
+    me.x += x * part
+    me.y += y * part
+    owed.x = clamp(x * (1 - part), -60, 60)
+    owed.y = clamp(y * (1 - part), -60, 60)
+  }
+  /** Comes down on something: stops, or springs up again. */
+  function land(it) {
+    const { me, feel } = it
+    if (it.thrown) { me.speed = 0; stop(it) }
+    if (feel?.spring && me.rise < -5) me.rise *= -feel.spring
+    else me.rise = Math.max(0, me.rise)
+    me.onGround = me.rise <= 0
+  }
   function motion(it) {
-    const { me, kind, was } = it
+    const { me, was, feel, owed } = it
     if (me.speed) me.forward(me.speed * STEP)
+    if (feel) slide(it)
+    const at = [me.x, me.y]
+    settle(it)
+    // What a wall pushed back isn't owed any more.
+    const [px, py] = [me.x - at[0], side() ? 0 : me.y - at[1]]
+    const push = Math.hypot(px, py)
+    if (feel && push > 1e-6) { const into = (owed.x * px + owed.y * py) / push; if (into < 0) { owed.x -= (into * px) / push; owed.y -= (into * py) / push } }
+    if (feel?.bob) it.float = (feel.hover ?? 0) + Math.sin(clock * 2.4 + it.bob) * feel.bob
+    const r = me.direction * RAD, [dx, dy] = [me.x - was.x, side() ? 0 : me.y - was.y]
+    it.going = (Math.hypot(dx, dy) / STEP) * (dx * Math.sin(r) + dy * Math.cos(r) < -1e-6 ? -1 : 1)
+  }
+  function settle(it) {
+    const { me, kind, was } = it
     const up = side() ? 'y' : 'height'
     if (kit.view === 'top' || !kind.about.falls) {
       if (me.rise) me[up] += me.rise * STEP
       if (kit.view === '3d' && me.height < 0) { me.height = 0; me.rise = Math.max(0, me.rise) }
     } else {
-      me.rise = Math.max(-28, me.rise - GRAVITY * STEP)
+      me.rise = Math.max(-28, me.rise - GRAVITY * (it.feel?.fall ?? 1) * STEP)
       me[up] += me.rise * STEP
       me.onGround = false
-      if (me[up] <= 0) { me[up] = 0; me.rise = Math.max(0, me.rise); me.onGround = me.rise <= 0 }
+      if (me[up] <= 0) { me[up] = 0; land(it) }
     }
     if (kind.about.solid || kind.about.ground || (kit.view !== '3d' && !kind.about.falls && me.x === was.x && me.y === was.y)) return
     const p = sized(it)
@@ -794,14 +919,14 @@ canvas{touch-action:none;display:block}
         const dx = (p.w * 0.8 + q.w) / 2 - Math.abs(me.x - s.me.x)
         const top = s.me.y + q.t
         if (dx <= 0 || me.y >= top || me.y + p.t <= s.me.y) continue
-        if (was.y >= top - 0.05 && me.rise <= 0) { me.y = top; me.rise = 0; me.onGround = true }
+        if (was.y >= top - 0.05 && me.rise <= 0) { me.y = top; land(it) }
         else if (was.y + p.t <= s.me.y + 0.05 && me.rise > 0) { me.y = s.me.y - p.t; me.rise = 0 }
         else me.x += me.x < s.me.x ? -dx : dx
       } else {
         if (kit.view === '3d') {
           const top = s.me.height + q.t
           if (me.height >= top || me.height + p.t <= s.me.height) continue
-          if (was.height >= top - 0.05 && kind.about.falls && overlap(box(it), box(s))) { me.height = top; me.rise = Math.max(0, me.rise); me.onGround = true; continue }
+          if (was.height >= top - 0.05 && kind.about.falls && overlap(box(it), box(s))) { me.height = top; land(it); continue }
         }
         const r = Math.min(p.w, p.l) / 2
         let [x, y] = turned(me.x - s.me.x, me.y - s.me.y, -s.me.direction)
@@ -1438,7 +1563,7 @@ canvas{touch-action:none;display:block}
     const problem = (t) => { if (wrong.length < 8 && !wrong.includes(t)) wrong.push(t) }
     quiet = true
     const size = kind.about.size
-    const fresh = () => { const it = spawn(kind, { x: 0, y: 0, direction: kit.view === 'side' ? 90 : 0 }); all.push(it); it.me.onGround = true; return it }
+    const fresh = () => { const it = spawn(kind, { x: 0, y: 0, direction: kit.view === 'side' ? 90 : 0 }); all.push(it); it.me.onGround = true; if (kit.view !== '3d') art.looks(it); return it } // Drawn once first, as it is in a game.
     const live = (it, ticks, each) => {
       for (let i = 0; i < ticks; i++) {
         clock += STEP

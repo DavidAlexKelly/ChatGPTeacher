@@ -86,6 +86,18 @@ const REACHES: &[&str] = &[
 ];
 
 #[test]
+fn a_part_can_only_feel_like_something_the_engine_knows() {
+    let with = |m: &str| {
+        read_part(&HERO.replace("\"blocks\"", &format!("\"moves\": \"{m}\", \"blocks\"")))
+    };
+    assert_eq!(with("hoverboat").unwrap().0.moves, "hoverboat");
+    assert!(why(with("teleport")).contains("hoverboat"));
+    // Most have none, and then it isn't written down, so older parts stay the same.
+    let plain = read_part(HERO).unwrap().0;
+    assert!(!serde_json::to_string(&plain).unwrap().contains("moves"));
+}
+
+#[test]
 fn a_part_cannot_reach_outside_itself() {
     let with = |code: &str| read_part(&HERO.replace("me.data.surprised = 1", code));
     for bad in REACHES {

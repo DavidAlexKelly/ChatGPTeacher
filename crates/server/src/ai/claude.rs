@@ -27,6 +27,7 @@ const MAX_PART_TOKENS: i64 = 48_000;
 pub struct Claude {
     client: Client,
     skills: Skills,
+    kits: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -63,7 +64,17 @@ fn used(model: &str, u: &BetaUsage) -> Used {
 
 impl Claude {
     pub fn new(client: Client, skills: Skills) -> Self {
-        Claude { client, skills }
+        Claude {
+            client,
+            skills,
+            kits: true,
+        }
+    }
+
+    /// Builds everything from nothing, to compare what it costs.
+    pub fn without_kits(mut self) -> Self {
+        self.kits = false;
+        self
     }
 
     /// Asks the API whether these credentials can use both models. It's free
@@ -496,12 +507,19 @@ impl Model for Claude {
         m: &Meter,
     ) -> AiResult<String> {
         let library = self.skills.library();
-        let mut system = vec![kept(format!(
-            "{}\n\n{}\n\n<all_kits>\n{}\n</all_kits>",
-            self.skills.text("builder"),
-            library.about(),
-            library.list()
-        ))];
+        let mut system = if self.kits {
+            vec![kept(format!(
+                "{}\n\n{}\n\n<all_kits>\n{}\n</all_kits>",
+                self.skills.text("builder"),
+                library.about(),
+                library.list()
+            ))]
+        } else {
+            vec![kept(format!(
+                "{}\n\nThere are no kits today. Write everything yourself.",
+                self.skills.text("builder")
+            ))]
+        };
         let guides = library.guides(&job.kits);
         if !guides.is_empty() {
             // Read again only by another try, soon after.

@@ -493,3 +493,61 @@ test('variables are set, worked out in steps, and can be any type', async ({ pag
   expect((await s.peek()).vars.level).toBe(3)
   expect(await s.said('trouble')).toEqual([])
 })
+
+/** A small thing in a kit's view, with a feel or a ready-made body. */
+const thing = (key: string, more: object = {}, code = "look({ THREE }) { return new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)) }") => ({
+  key, name: key, about: { summary: 's', size: { wide: 1, long: 1, tall: 1 }, colours: {}, solid: false, falls: false, ground: false, turns: 'spin', blocks: [], ...more }, code: `export default { ${code}, blocks: {} }`,
+})
+
+test('the same block moves a car, a hoverboat and a person in their own ways, and just as far', async ({ page }) => {
+  const { kit } = kitOf('kart')
+  const parts = [thing('Person'), thing('Car', { moves: 'car' }), thing('Boat', { moves: 'hoverboat' }), thing('Ball', { moves: 'bouncy', falls: true })]
+  const places = parts.map((p, i) => ({ id: p.key, part: p.key, x: i * 5, y: 0, height: p.key === 'Ball' ? 6 : 0, direction: 0 }))
+  const board = [on(b('start', {}, [does("for (const n of ['Person', 'Car', 'Boat']) one(n).forward(10)"), b('wait', { seconds: 0.4 }), does("for (const n of ['Person', 'Car', 'Boat']) game.vars[n] = one(n).y"), b('wait', { seconds: 0.2 }), does('game.vars.bounced = 0'), b('until', { test: is("one('Ball').rise > 1") }, []), count('bounced')]))]
+  const s = await stage(page, { kit, parts, play: setup({ places, board }), notes, memory: ['Person', 'Car', 'Boat', 'bounced'].map((v) => game(v)) })
+  await s.tell({ maker: 'go' })
+  await expect.poll(async () => (await s.peek()).vars.bounced).toBe(1)
+  const { vars } = await s.peek()
+  expect(vars.Person).toBe(10)
+  expect(vars.Car).toBeGreaterThan(5)
+  expect(vars.Car).toBeLessThan(9.5)
+  expect(vars.Boat).toBeLessThan(vars.Car - 1)
+  await expect.poll(async () => (await s.peek()).parts.slice(0, 3).map((p) => Math.round(p.y * 10) / 10)).toEqual([10, 10, 10])
+  expect(await s.said('trouble')).toEqual([])
+})
+
+test('blocks can chase round a wall, look, turn slowly, and throw so it lands', async ({ page }) => {
+  const { kit } = kitOf('kart')
+  const parts = [thing('Hunter'), thing('Prize'), thing('Wall', { solid: true, size: { wide: 12, long: 1, tall: 3 } }), thing('Frog', { falls: true })]
+  const places = [{ id: 'h', part: 'Hunter', x: 0, y: -5, direction: 0 }, { id: 'p', part: 'Prize', x: 0, y: 5, direction: 0 }, { id: 'w', part: 'Wall', x: 0, y: 0, direction: 0 }, { id: 'f', part: 'Frog', x: 12, y: -8, direction: 180 }]
+  const board = [
+    on(b('start', {}, [does("game.vars.seen = Number(one('Hunter').sees(one('Prize'))); game.vars.free = Number(one('Frog').sees(one('Hunter'))); one('Frog').throwTo(one('Prize'), 4)")])),
+    on(b('always', {}, [does("const h = one('Hunter'), was = h.y; h.goTowards(one('Prize'), 6 * step); game.vars.side = Math.max(game.vars.side, Math.abs(h.x)); game.vars.high = Math.max(game.vars.high, one('Frog').height)")])),
+  ]
+  const s = await stage(page, { kit, parts, play: setup({ places, board }), notes, memory: ['seen', 'free', 'side', 'high'].map((v) => game(v)) })
+  await s.tell({ maker: 'go' })
+  const at = async (name: string) => (await s.peek()).parts.find((p) => p.name === name)!
+  await expect.poll(async () => { const h = await at('Hunter'); return Math.hypot(h.x, h.y - 5) < 0.2 }, { timeout: 9000 }).toBe(true)
+  const { vars } = await s.peek()
+  expect(vars).toMatchObject({ seen: 0, free: 1 })
+  expect(vars.side).toBeGreaterThan(6) // It went round the end, not through.
+  expect(vars.high).toBeGreaterThan(3.5)
+  const frog = await at('Frog')
+  expect(Math.hypot(frog.x, frog.y - 5)).toBeLessThan(0.7)
+  expect(frog).toMatchObject({ speed: 0, onGround: true })
+  expect(await s.said('trouble')).toEqual([])
+})
+
+test('a ready-made body passes the test in every view', async ({ page }) => {
+  for (const [name, code] of [
+    ['kart', "look({ rig, parts }) { parts.body = rig({ preset: 'dog', size: 0.8 }); return parts.body.object }, animate(me, s) { me.parts.body?.animate(s, me) }"],
+    ['jumper', "draw(pen, me, { rig, parts }) { (parts.body ??= rig('cat')).draw(pen) }, animate(me, s) { me.parts.body?.animate(s, me) }"],
+  ] as const) {
+    const { kit } = kitOf(name)
+    const s = await stage(page, { kit, parts: [], testing: true })
+    const part = thing('Dog', { size: { wide: 1, long: 2, tall: 1.3 }, blocks: [{ id: 'bite', says: 'bite', kind: 'do', held: false, inputs: [], tip: 't' }] }, code)
+    await s.tell({ maker: 'test', part: { ...part, code: part.code.replace('blocks: {}', 'blocks: { bite(me) { me.parts.body?.act() } }') } })
+    await expect.poll(async () => (await s.said('tested')).length).toBe(1)
+    expect((await s.said('tested'))[0].errors).toEqual([])
+  }
+})

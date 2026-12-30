@@ -14,7 +14,7 @@ There are five ways to use one. Take the first that's enough.
 1. **A preset** gives a feel or a kind of game.
 2. **Settings** change it. They win over the preset, and can be changed at any time: `boat.grip = 2`. A power-up is one line.
 3. **`parts`** swap how one thing inside works. Yours is given the usual one last, so you can add to it: `parts: { steering: (me, forward, usual) => usual(me, forward) * wobble }`.
-4. **Hooks** (`onHit`, `beforeMove` and so on) run your code at set moments.
+4. **Hooks** (`onHit`, `beforeMove` and so on) run your code at set moments. `beforeMove(dt, me)` runs just before it moves: `beforeMove: (dt, me) => { if (me.z < -10 && me.onGround) me.push(0, 6, 0) }`.
 5. **Build it from smaller kits** when none fits, such as `physics-2d` or `core`. A close kit with one part swapped is nearly always less work than starting again.
 
 - **Everything is off until the game sets it.** A vehicle doesn't move until `gas` is set, so the core lines decide: `if (goPressed === true) { driveForward() } else { stopKart() }`, with `const driveForward = () => { kart.gas = 1 }`. Never let a kit do what the idea of this piece is about. If the piece is about scoring, write the scoring.

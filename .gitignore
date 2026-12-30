@@ -9,3 +9,4 @@ app/src-tauri/gen/
 app/test-results/
 app/lib/
 app/public/blockly/
+kit-costs/

@@ -241,6 +241,10 @@ pub struct About {
     pub ground: bool,
     #[serde(default = "spins")]
     pub turns: Turns,
+    /// How it feels when it's moved, such as "boat". Empty moves exactly as
+    /// it's told. The engine knows them as `FEELS`, in app/kits/vehicle.js.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub moves: String,
     #[serde(default)]
     pub blocks: Vec<PartBlock>,
 }
@@ -261,6 +265,20 @@ pub(crate) fn slots(says: &str) -> Vec<&str> {
         .filter_map(|s| s.split_once(']').map(|(n, _)| n))
         .collect()
 }
+
+/// The ways a part can feel when it's moved. The same list as `FEELS` in
+/// app/kits/vehicle.js.
+pub const FEELS: &[&str] = &[
+    "car",
+    "drift",
+    "truck",
+    "hoverboat",
+    "boat",
+    "sled",
+    "floaty",
+    "heavy",
+    "bouncy",
+];
 
 /// Words that mean a block decides when, or keeps the score. That's the
 /// child's job.
@@ -290,6 +308,12 @@ impl About {
                 .any(|(n, c)| n.is_empty() || n.len() > 20 || !is_colour(c))
         {
             return no("Give at most 6 colours, each like #e5383b.");
+        }
+        if !self.moves.is_empty() && !FEELS.contains(&self.moves.as_str()) {
+            return no(format!(
+                "\"moves\" must be one of {}, or left out.",
+                FEELS.join(", ")
+            ));
         }
         if self.blocks.len() > GROWN_BLOCKS {
             return no(format!("Keep a part to {GROWN_BLOCKS} moves."));

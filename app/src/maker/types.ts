@@ -51,7 +51,7 @@ export interface Input { name: string; start: number | string; min?: number; max
 export interface PartBlock { id: string; says: string; kind: 'do' | 'ask' | 'number'; held: boolean; inputs?: Input[]; tip: string }
 export interface About {
   summary: string; size: { wide: number; long: number; tall: number }; colours: Record<string, string>
-  solid: boolean; falls: boolean; ground: boolean; turns: 'spin' | 'flip' | 'never'; blocks: PartBlock[]
+  solid: boolean; falls: boolean; ground: boolean; turns: 'spin' | 'flip' | 'never'; /** How it feels when it's moved. */ moves?: string; blocks: PartBlock[]
 }
 export type PartStatus = 'writing' | 'checking' | 'ready' | 'failed'
 export interface Part {
