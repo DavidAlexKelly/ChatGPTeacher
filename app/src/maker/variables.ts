@@ -5,12 +5,19 @@ import { every } from './every'
 import list from './steps.json'
 import type { Gap, Holds, Memory, Play, Step, Tool, Variable } from './types'
 
-export interface GapType { type: Holds | 'any' | 'same' | 'thing' | 'each' | 'pick'; start?: string | number; options?: [string, string][] }
-export interface StepType { op: string; group: string; name: string; gives: Holds | 'same'; says: string; in?: Record<string, GapType>; tip: string }
+export interface GapType { type: Holds | 'any' | 'same' | 'thing' | 'each' | 'pick'; start?: string | number | boolean; options?: [string, string][]; /** Steps from before it was there don't have it. */ optional?: boolean }
+export interface StepType { op: string; group: string; name: string; gives: Holds | 'same'; says: string; in?: Record<string, GapType>; /** It takes as many as they like, and says this between them. */ more?: GapType & { with: string }; /** Only in older variables. */ hidden?: boolean; tip: string }
 export const STEPS = list as unknown as StepType[]
 export const GROUPS = [...new Set(STEPS.map((s) => s.group))]
 const by = new Map(STEPS.map((s) => [s.op, s]))
 export const typeOf = (s: Step): StepType => by.get(s.op) ?? STEPS[0]
+/** The gaps a step can have, when it takes as many as they like. */
+export const LETTERS = ['a', 'b', 'c', 'd', 'e', 'f']
+export const gapOf = (s: Step, gap: string): GapType => typeOf(s).in?.[gap] ?? typeOf(s).more ?? { type: 'any' }
+/** The next gap it could have, if there's room. */
+export const another = (s: Step) => (typeOf(s).more ? LETTERS.find((k) => !(k in s.in)) : undefined)
+/** What it says, with the gaps they've added. */
+export const saysOf = (s: Step) => typeOf(s).says + LETTERS.slice(2).filter((k) => typeOf(s).more && k in s.in).map((k) => `${typeOf(s).more!.with}[${k}]`).join('')
 export const HOLDS: Record<Holds, { name: string; sign: string }> = { number: { name: 'Number', sign: '123' }, words: { name: 'Text', sign: 'abc' }, ask: { name: 'Yes or no', sign: 'y/n' } }
 export const MOST_STEPS = 20
 export const MOST_VARIABLES = 60
@@ -18,7 +25,7 @@ export const MOST_VARIABLES = 60
 export const blank = (type: Holds) => ({ number: 0, words: '', ask: false })[type]
 export const gives = (s: Step): Holds => { const g = typeOf(s).gives; return g === 'same' ? s.as ?? 'number' : g }
 /** What a gap takes. In an if, it's whatever the if gives. */
-export const takes = (s: Step, gap: string): GapType['type'] => { const t = typeOf(s).in?.[gap].type ?? 'any'; return t === 'same' ? s.as ?? 'number' : t }
+export const takes = (s: Step, gap: string): GapType['type'] => { const t = gapOf(s, gap).type; return t === 'same' ? s.as ?? 'number' : t }
 export const fits = (what: Holds, into: GapType['type']) => into === 'any' || into === what
 export const named = (m: Pick<Memory, 'part' | 'of' | 'label'>) => (m.part === 'game' ? m.label : `${m.of}’s ${m.label}`)
 export const keyOf = (v: Pick<Variable, 'of' | 'id'>) => `${v.of}.${v.id}`
@@ -54,7 +61,7 @@ export function newStep(op: string, before: Step[], as: Holds, parts: { key: str
 }
 /** What a gap has in it before anybody fills it. */
 export function plain(s: Step, gap: string, parts: { key: string }[], all: Memory[]): Gap {
-  const t = typeOf(s).in![gap]
+  const t = gapOf(s, gap)
   const type = takes(s, gap)
   if (type === 'thing') return parts[0]?.key ?? ''
   if (type === 'each') return each(all)[0]?.key ?? ''

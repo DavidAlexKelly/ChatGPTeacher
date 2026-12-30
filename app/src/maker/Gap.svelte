@@ -1,7 +1,7 @@
 <script lang="ts">
   // One gap in a step. It takes something typed, a variable, or what an earlier step gave.
   import type { Gap, Memory, Step } from './types'
-  import { each, fits, gives, leads, named, takes, typeOf } from './variables'
+  import { each, fits, gives, leads, named, takes, gapOf } from './variables'
 
   let { step, gap, label, before, all, mine, of, parts, onset }: {
     step: Step; gap: string; label: string; /** The steps above this one. */ before: Step[]; all: Memory[]
@@ -10,7 +10,7 @@
   } = $props()
   let value = $derived(step.in[gap])
   let type = $derived(takes(step, gap))
-  let options = $derived(typeOf(step).in![gap].options ?? [])
+  let options = $derived(gapOf(step, gap).options ?? [])
   let steps = $derived(before.map((s, i) => ({ s, n: i + 1 })).filter(({ s }) => fits(gives(s), type)))
   // Only what couldn't send it round in a circle.
   let vars = $derived((type === 'each' ? each(all) : all.filter((m) => fits(m.type, type))).filter((m) => m.key !== mine && !leads(m.key, mine, all)))

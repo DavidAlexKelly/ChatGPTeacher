@@ -1,6 +1,7 @@
 // The child's blocks as JavaScript, to look at. Nothing runs this.
 import { every } from './every'
 import type { Block, Gap, Named, Note, Part, Play, Step, Tool, Value, Variable } from './types'
+import { LETTERS } from './variables'
 
 const camel = (s: string) => {
   const w = s.normalize('NFD').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean)
@@ -9,6 +10,7 @@ const camel = (s: string) => {
 }
 const text = (v: unknown) => `'${String(v ?? '').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
+const SIGNS: Record<string, string> = { '=': '===', '≠': '!==', '≤': '<=', '≥': '>=' }
 const ASKS = new Set(['touching', 'near', 'down', 'compare', 'same', 'truth', 'both', 'either', 'not', 'chance', 'check'])
 
 export function asCode(play: Play, tools: Tool[], notes: Note[], parts: Part[]): string {
@@ -126,22 +128,33 @@ export function asCode(play: Play, tools: Tool[], notes: Note[], parts: Part[]):
     const sum = (s: Step): string => {
       const [a, b] = [gap(s.in.a), gap(s.in.b)]
       const every = () => { const [of, id] = String(s.in.each ?? '').split('.'); return `all(${text(parts.find((p) => p.key === of)?.name)}).map((${part(of)}) => ${variable(of, id)})` }
+      const given = LETTERS.filter((k) => k in s.in).map((k) => gap(s.in[k]))
+      const thing = parts.find((p) => p.key === s.in.thing)
+      const places = s.in.places && s.in.places !== 0 ? gap(s.in.places) : ''
       switch (s.op) {
-        case 'add': return `${a} + ${b}`
+        case 'add': return given.join(' + ')
+        case 'absolute': return `Math.abs(${a})`
+        case 'negate': return `-(${a})`
+        case 'matches': return ({ not: `${a} !== ${b}`, has: `${a}.includes(${b})`, hasnt: `!${a}.includes(${b})`, starts: `${a}.startsWith(${b})`, ends: `${a}.endsWith(${b})` } as Record<string, string>)[String(s.in.how)] ?? `${a} === ${b}`
+        case 'tonumber': return `Number(${a})`
+        case 'some': return `all(${text(thing?.name)}).length > 0`
+        case 'none': return `all(${text(thing?.name)}).length === 0`
+        case 'property': return `${part(s.in.thing)}.${s.in.what}`
+        case 'average': return `average(${every()})`
         case 'subtract': return `${a} - ${b}`
-        case 'multiply': return `${a} * ${b}`
+        case 'multiply': return given.join(' * ')
         case 'divide': return `${a} / ${b}`
-        case 'round': return `Math.${s.in.way === 'up' ? 'ceil' : s.in.way === 'down' ? 'floor' : 'round'}(${a})`
-        case 'smallest': return `Math.min(${a}, ${b})`
-        case 'largest': return `Math.max(${a}, ${b})`
+        case 'round': return `Math.${s.in.way === 'up' ? 'ceil' : s.in.way === 'down' ? 'floor' : 'round'}(${places ? `${a} * 10 ** ${places}) / 10 ** ${places}` : `${a})`}`
+        case 'smallest': return `Math.min(${given.join(', ')})`
+        case 'largest': return `Math.max(${given.join(', ')})`
         case 'keep': return `Math.min(${gap(s.in.high)}, Math.max(${gap(s.in.low)}, ${a}))`
         case 'if': return `${gap(s.in.test)} ? ${gap(s.in.then)} : ${gap(s.in.else)}`
-        case 'compare': return `${a} ${s.in.sign === '=' ? '===' : s.in.sign} ${b}`
+        case 'compare': return `${a} ${SIGNS[String(s.in.sign)] ?? s.in.sign} ${b}`
         case 'same': return `${a} === ${b}`
-        case 'both': return `${a} && ${b}`
-        case 'either': return `${a} || ${b}`
+        case 'both': return given.join(' && ')
+        case 'either': return given.join(' || ')
         case 'not': return `!${a}`
-        case 'join': return `\`${[s.in.a, s.in.b].map((g) => (typeof g === 'object' ? `\${${gap(g)}}` : String(g ?? '').replace(/[`\\$]/g, '\\$&'))).join('')}\``
+        case 'join': return `\`${LETTERS.filter((k) => k in s.in).map((k) => s.in[k]).map((g) => (typeof g === 'object' ? `\${${gap(g)}}` : String(g ?? '').replace(/[`\\$]/g, '\\$&'))).join('')}\``
         case 'count': return `all(${text(parts.find((p) => p.key === s.in.thing)?.name)}).length`
         case 'total': return `sum(${every()})`
         case 'highest': return `Math.max(...${every()})`

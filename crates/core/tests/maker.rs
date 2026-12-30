@@ -449,6 +449,18 @@ fn a_child_makes_variables_and_works_them_out() {
         ..NOTHING
     };
     assert!(why(t.check(&around)).contains("can't change it"));
+    // A sum takes as many as they like, up to six, and older rounding still opens.
+    let sum = r#"[{"id": "sum", "name": "Sum", "type": "number", "of": "game", "start": 0, "show": true, "steps": [
+        {"id": "s1", "op": "round", "in": {"a": 1.5, "way": "up"}},
+        {"id": "s2", "op": "add", "in": {"a": {"step": "s1"}, "b": 2, "c": 3, "d": 4}}]}]"#;
+    let q = with_variables(sum, "");
+    q.check().unwrap();
+    assert!(q.tell(&known(), &made()).contains("(step 1) + 2 + 3 + 4"));
+    assert!(
+        with_variables(&sum.replace("\"d\"", "\"g\""), "")
+            .check()
+            .is_err()
+    );
     // With the monster go its own variables, and what read them.
     p.forget("p1");
     p.check().unwrap();

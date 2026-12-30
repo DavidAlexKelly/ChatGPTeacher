@@ -438,6 +438,14 @@ test('variables are set, worked out in steps, and can be any type', async ({ pag
     own('anger', 'number', 1, undefined, 'slime', 'Slime'),
     own('furious', 'ask', false, [step('s1', 'compare', { a: { var: 'slime.anger' }, sign: '>', b: 4 })], 'slime', 'Slime'),
     own('odd', 'number', 0, [step('s1', 'divide', { a: 7, b: 0 }), step('s2', 'keep', { a: 50, low: 10, high: 0 }), step('s3', 'round', { a: 2.2, way: 'up' }), step('s4', 'add', { a: { step: 's2' }, b: { step: 's3' } }), step('s5', 'add', { a: { step: 's4' }, b: { step: 's1' } })]),
+    own('many', 'words', '', [
+      step('s1', 'add', { a: 1, b: 2, c: 3, d: 4 }), step('s2', 'round', { a: 1.1, way: 'up', places: 1 }), step('s3', 'negate', { a: { step: 's1' } }), step('s4', 'absolute', { a: { step: 's3' } }),
+      step('s5', 'compare', { a: 3, sign: '≥', b: 3 }), step('s6', 'compare', { a: 3, sign: '≠', b: 3 }), step('s7', 'matches', { a: 'Big Slime', how: 'starts', b: 'big' }), step('s8', 'matches', { a: 'Big Slime', how: 'hasnt', b: 'slime' }),
+      step('s9', 'tonumber', { a: '12' }), step('s10', 'some', { thing: 'slime' }), step('s11', 'none', { thing: 'coin' }), step('s12', 'property', { what: 'x', thing: 'slime' }), step('s13', 'average', { each: 'slime.anger' }),
+      step('s14', 'smallest', { a: 4, b: 9, c: 2 }), step('s15', 'both', { a: true, b: true, c: false }), step('s16', 'join', { a: { step: 's1' }, b: '-', c: { step: 's15' } }),
+    ]),
+    // Each knows about itself, not the nearest.
+    own('place', 'number', 0, [step('s1', 'property', { what: 'x', thing: 'slime' })], 'slime', 'Slime'),
     // Neither the app nor the server lets this happen. If it did, it mustn't freeze.
     own('loop', 'number', 0, [step('s1', 'add', { a: { var: 'game.loop' }, b: 1 })]),
     its('hero', 'Hero', 'health', 100),
@@ -464,6 +472,10 @@ test('variables are set, worked out in steps, and can be any type', async ({ pag
   const values = async () => (await s.said('values')).at(-1)
   await expect.poll(async () => (await values())?.result).toBe(4)
   expect(await values()).toMatchObject({ steps: [2, 4, false, 4], now: { 'game.sign': 'Danger 4', 'slime.furious': false, 'game.sum': 2, 'game.odd': 13, 'game.loop': 1 } })
+  await s.tell({ maker: 'watch', on: true, draft: { ...memory.find((m) => m.name === 'many')!, name: 'new' } })
+  await expect.poll(async () => (await values())?.result).toBe('10-no')
+  expect((await values())!.steps).toEqual([10, 1.1, -10, 10, true, false, true, false, 12, true, true, 0.5, 1, 2, false, '10-no'])
+  expect((await s.peek()).parts.filter((x) => x.name === 'Slime').map((x) => x.vars.place)).toEqual([0.5, 9])
   await s.tell({ maker: 'watch', on: false })
   await s.tell({ maker: 'go' })
   await expect(s.frame.getByText('Level 3!')).toBeVisible()

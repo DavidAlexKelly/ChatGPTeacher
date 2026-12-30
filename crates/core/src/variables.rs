@@ -107,6 +107,14 @@ struct Kind {
     says: String,
     #[serde(default, rename = "in")]
     gaps: BTreeMap<String, GapKind>,
+    /// It takes as many as they like.
+    more: Option<GapKind>,
+}
+impl Kind {
+    fn gap(&self, name: &str) -> Option<&GapKind> {
+        let more = || self.more.as_ref().filter(|_| EXTRA.contains(&name));
+        self.gaps.get(name).or_else(more)
+    }
 }
 #[derive(Debug, Deserialize)]
 struct GapKind {
@@ -114,7 +122,15 @@ struct GapKind {
     takes: String,
     #[serde(default)]
     options: Vec<(String, String)>,
+    /// Steps from before it was there don't have it.
+    #[serde(default)]
+    optional: bool,
+    /// What's said between one and the next, when there can be more.
+    #[serde(default)]
+    with: String,
 }
+/// The gaps a child can add to a step that takes more than two.
+const EXTRA: [&str; 4] = ["c", "d", "e", "f"];
 fn kinds() -> &'static BTreeMap<String, Kind> {
     static ALL: OnceLock<BTreeMap<String, Kind>> = OnceLock::new();
     ALL.get_or_init(|| {
@@ -164,8 +180,15 @@ impl Variable {
             let Some(kind) = kinds().get(&s.op) else {
                 return odd();
             };
-            for (name, takes) in &kind.gaps {
-                let Some(gap) = s.gaps.get(name) else {
+            if kind
+                .gaps
+                .iter()
+                .any(|(name, g)| !g.optional && !s.gaps.contains_key(name))
+            {
+                return odd();
+            }
+            for (name, gap) in &s.gaps {
+                let Some(takes) = kind.gap(name) else {
                     return odd();
                 };
                 let wants = holds(&takes.takes, s);
@@ -189,9 +212,6 @@ impl Variable {
                 if !fine {
                     return odd();
                 }
-            }
-            if s.gaps.keys().any(|k| !kind.gaps.contains_key(k)) {
-                return odd();
             }
             let Some(gives) = holds(&kind.gives, s) else {
                 return odd();
@@ -236,7 +256,7 @@ impl Variable {
             for (name, g) in &s.gaps {
                 let picked = kinds()
                     .get(&s.op)
-                    .and_then(|k| k.gaps.get(name))
+                    .and_then(|k| k.gap(name))
                     .is_some_and(|g| matches!(g.takes.as_str(), "pick" | "thing" | "each"));
                 if let (Gap::Plain(Plain::Word(w)), false) = (g, picked) {
                     out.push(w);
@@ -251,6 +271,7 @@ impl Variable {
         self.steps.iter().flatten().map(|s| match s.op.as_str() {
             "add" | "subtract" | "multiply" | "divide" => "sum",
             "if" => "else",
+            "matches" => "compare",
             op => op,
         })
     }
@@ -332,8 +353,13 @@ impl Play {
                     continue;
                 };
                 let mut says = kind.says.clone();
+                if let Some(more) = &kind.more {
+                    for name in EXTRA.iter().filter(|n| s.gaps.contains_key(**n)) {
+                        says.push_str(&format!("{}[{name}]", more.with));
+                    }
+                }
                 for (name, g) in &s.gaps {
-                    let takes = kind.gaps.get(name);
+                    let takes = kind.gap(name);
                     let words = match g {
                         Gap::Var { var } => format!("({})", self.call(var, part)),
                         Gap::Step { step } => {

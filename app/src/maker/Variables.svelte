@@ -5,7 +5,7 @@
   import Confirm from '../lib/Confirm.svelte'
   import Gap from './Gap.svelte'
   import type { Gap as GapValue, Holds, Live, Memory, Play, Setting, Step, Tool, Variable } from './types'
-  import { GROUPS, HOLDS, MOST_STEPS, MOST_VARIABLES, STEPS, blank, fits, gives, keyOf, named, newId, newStep, plain, problem, takes, tidy, typeOf, usesOf } from './variables'
+  import { GROUPS, HOLDS, LETTERS, MOST_STEPS, MOST_VARIABLES, STEPS, another, blank, fits, gives, keyOf, named, newId, newStep, plain, problem, saysOf, takes, tidy, typeOf, usesOf } from './variables'
 
   let { memory, play, parts, tools, live, first, onplay, onwatch, onclose }: {
     memory: Memory[]; play: Play; parts: { key: string; name: string }[]; tools: Tool[]; live: Live
@@ -36,6 +36,8 @@
     open = key === 'new' || memory.some((m) => m.key === key) ? key : ''
     draft = structuredClone(v ?? fresh())
     steps = structuredClone(v?.steps ?? [])
+    // A step may have gained a gap since it was made.
+    for (const s of steps) for (const k of Object.keys(typeOf(s).in ?? {})) s.in[k] ??= plain(s, k, parts, memory)
     how = v?.steps ? 'steps' : 'blocks'
     was = JSON.stringify(now())
     error = ''
@@ -112,8 +114,8 @@
     error = ''
     void tick().then(() => end?.scrollIntoView({ block: 'nearest' }))
   }
-  const pieces = (s: Step) => typeOf(s).says.split(/(\[\w+\])/).filter(Boolean).map((p) => (p.startsWith('[') ? { gap: p.slice(1, -1), words: '' } : { gap: '', words: p }))
-  const LABELS: Record<string, string> = { a: 'first gap', b: 'second gap', sign: 'how to compare', way: 'which way', low: 'lowest', high: 'highest', test: 'check', then: 'then', else: 'or else', thing: 'which thing', each: 'which variable' }
+  const pieces = (s: Step) => saysOf(s).split(/(\[\w+\])/).filter(Boolean).map((p) => (p.startsWith('[') ? { gap: p.slice(1, -1), words: '' } : { gap: '', words: p }))
+  const LABELS: Record<string, string> = { a: 'first gap', b: 'second gap', c: 'third gap', d: 'fourth gap', e: 'fifth gap', f: 'sixth gap', places: 'decimal places', how: 'how to compare', what: 'which property', sign: 'how to compare', way: 'which way', low: 'lowest', high: 'highest', test: 'check', then: 'then', else: 'or else', thing: 'which thing', each: 'which variable' }
 </script>
 
 <div class="panel" role="region" aria-label="Variables">
@@ -177,6 +179,8 @@
                     <Gap step={s} {gap} label={`Step ${i + 1}, ${LABELS[gap] ?? gap}`} before={steps.slice(0, i)} all={memory} mine={open} of={draft.of} {parts} onset={(g: GapValue) => { s.in[gap] = g; error = '' }} />
                   {:else}<span>{words}</span>{/if}
                 {/each}
+                {#if another(s)}<button class="small extra" aria-label={`Step ${i + 1}: add another`} title="Add another" onclick={() => { const k = another(s)!; s.in[k] = plain(s, k, parts, memory) }}>+</button>{/if}
+                {#if 'c' in s.in}<button class="small extra" aria-label={`Step ${i + 1}: take the last one off`} title="Take the last one off" onclick={() => { delete s.in[LETTERS.filter((k) => k in s.in).at(-1)!] }}>−</button>{/if}
                 <output class={['gave', gives(s)]} aria-label={`Step ${i + 1} gives`}>= {tidy(live.steps[i])}</output>
               </div>
             </li>
@@ -185,7 +189,7 @@
         {#if adding}
           <div class="choose" role="group" aria-label="Steps to add">
             {#each GROUPS as g (g)}
-              <div><h3>{g}</h3><div class="row">{#each STEPS.filter((s) => s.group === g) as s (s.op)}<button class="small" title={s.tip} onclick={() => add(s.op)}>{s.name}</button>{/each}</div></div>
+              <div><h3>{g}</h3><div class="row">{#each STEPS.filter((s) => s.group === g && !s.hidden) as s (s.op)}<button class="small" title={s.tip} onclick={() => add(s.op)}>{s.name}</button>{/each}</div></div>
             {/each}
             {#if steps.length}<button class="link" onclick={() => (adding = false)}>Not now</button>{/if}
           </div>
@@ -234,6 +238,7 @@
   .gives { display: flex; align-items: center; gap: 0.4rem; font-weight: 400; }
   .gives select { width: auto; min-height: 40px; padding: 0.1rem 0.4rem; }
   .says { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.5rem; margin-top: 0.4rem; }
+  .extra { width: 40px; padding: 0; border: 2px dashed var(--line); }
   .gave { margin-left: auto; padding: 0.2rem 0.8rem; border-radius: 99px; background: var(--card); font-weight: 650; max-width: 100%; overflow-wrap: anywhere; }
   .choose { display: grid; gap: 0.6rem; border: 2px dashed var(--line); border-radius: var(--round); padding: 0.8rem; }
   .choose .row { gap: 0.4rem; margin-top: 0.2rem; }

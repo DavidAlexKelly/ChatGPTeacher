@@ -88,7 +88,7 @@ They're listed in `app/src/maker/blocks.json`, which the app, the server and the
 A child makes a variable from the Variables drawer or tab. It has a name, holds a number, text, or yes or no, and belongs to the whole game or to each of one thing. Its value comes from one of two places:
 
 - **Set by blocks.** It has a start, and blocks change it.
-- **Worked out.** The child lists steps, such as "how many Slime", then "step 1 × Level", then "if … then 14 or else step 2". Each step can use what the steps above it gave, and shows its answer straight away. The last one is the variable's value. It's always up to date, and blocks can only read it. This is modelled on variable transformations in Palantir's Workshop.
+- **Worked out.** The child lists steps, such as "how many Slime", then "step 1 × Level", then "if … then 14 or else step 2". Each step can use what the steps above it gave, and shows its answer straight away. The last one is the variable's value. It's always up to date, and blocks can only read it. This is modelled on [variable transformations](https://www.palantir.com/docs/foundry/workshop/variable-transformations/) in Palantir's Workshop. Left out are the ones for types a game here doesn't have: dates, places on a map, lists and structs.
 
 The steps are listed in `app/src/maker/steps.json`, which the app and the server both read. There's no random step, because its answer would change each time it was read.
 

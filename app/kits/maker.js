@@ -520,7 +520,7 @@ canvas{touch-action:none;display:block}
       let last
       for (const s of m.steps) {
         const gap = (name) => { const v = s.in?.[name]; return v && typeof v === 'object' ? ('step' in v ? got.get(v.step) : read(v.var, it)) : v }
-        last = step(s, gap)
+        last = step(s, gap, it)
         got.set(s.id, last)
         out?.push(last)
       }
@@ -532,29 +532,49 @@ canvas{touch-action:none;display:block}
     }
   }
   /** One step. They're listed in app/src/maker/steps.json. */
-  function step(s, gap) {
+  function step(s, gap, it) {
+    const given = ['a', 'b', 'c', 'd', 'e', 'f'].filter((k) => k in (s.in ?? {}))
     const [n, yes] = [(k) => num(gap(k)), (k) => as('ask', gap(k))]
     const every = () => { const m = known(gap('each')); return m ? those(m.part).map((i) => num(read(gap('each'), i))) : [] }
     const most = (all, pick) => (all.length ? all.reduce((a, b) => pick(a, b)) : 0)
     const out = (() => {
       switch (s.op) {
-        case 'add': return n('a') + n('b')
+        case 'add': return given.reduce((t, k) => t + n(k), 0)
         case 'subtract': return n('a') - n('b')
-        case 'multiply': return n('a') * n('b')
+        case 'multiply': return given.reduce((t, k) => t * n(k), 1)
         case 'divide': return n('b') ? n('a') / n('b') : 0
-        case 'round': return { up: Math.ceil, down: Math.floor }[gap('way')]?.(n('a')) ?? Math.round(n('a'))
-        case 'smallest': return Math.min(n('a'), n('b'))
-        case 'largest': return Math.max(n('a'), n('b'))
+        case 'round': {
+          const by = 10 ** clamp(Math.round(n('places')), 0, 6)
+          // 1.1 × 10 isn't quite 11 to a computer, and mustn't round up to 12.
+          return ({ up: Math.ceil, down: Math.floor }[gap('way')] ?? Math.round)(Number((n('a') * by).toPrecision(14))) / by
+        }
+        case 'absolute': return Math.abs(n('a'))
+        case 'negate': return 0 - n('a')
+        case 'smallest': return Math.min(...given.map(n))
+        case 'largest': return Math.max(...given.map(n))
         case 'keep': return clamp(n('a'), Math.min(n('low'), n('high')), Math.max(n('low'), n('high')))
         case 'if': return as(s.as ?? 'number', yes('test') ? gap('then') : gap('else'))
         case 'compare': return than(n('a'), gap('sign'), n('b'))
         case 'same': return alike(gap('a'), gap('b'))
-        case 'both': return yes('a') && yes('b')
-        case 'either': return yes('a') || yes('b')
+        case 'matches': {
+          const [a, b] = ['a', 'b'].map((k) => tidy(gap(k) ?? '').toLowerCase())
+          return { not: !alike(a, b), has: a.includes(b), hasnt: !a.includes(b), starts: a.startsWith(b), ends: a.endsWith(b) }[gap('how')] ?? alike(a, b)
+        }
+        case 'both': return given.every(yes)
+        case 'either': return given.some(yes)
         case 'not': return !yes('a')
-        case 'join': return as('words', tidy(gap('a')) + tidy(gap('b')))
+        case 'join': return as('words', given.map((k) => tidy(gap(k))).join(''))
+        case 'tonumber': return num(gap('a'))
+        case 'some': return those(gap('thing')).length > 0
+        case 'none': return !those(gap('thing')).length
+        case 'property': {
+          const some = those(gap('thing'))
+          const who = some.includes(it) ? it : it ? nearest(it, some) : some[0]
+          return STATE.includes(gap('what')) ? num(who?.me[gap('what')]) : 0
+        }
         case 'count': return those(gap('thing')).length
         case 'total': return every().reduce((a, b) => a + b, 0)
+        case 'average': return every().reduce((a, b) => a + b, 0) / (every().length || 1)
         case 'highest': return most(every(), Math.max)
         case 'lowest': return most(every(), Math.min)
         case 'seconds': return clock
@@ -562,7 +582,7 @@ canvas{touch-action:none;display:block}
     })()
     return typeof out === 'number' ? num(out) : out
   }
-  const than = (a, sign, b) => { const same = Math.abs(a - b) < 1e-6; return sign === '=' ? same : !same && (sign === '>' ? a > b : a < b) }
+  const than = (a, sign, b) => { const same = Math.abs(a - b) < 1e-6; return { '=': same, '≠': !same, '≤': same || a < b, '≥': same || a > b, '>': !same && a > b }[sign] ?? (!same && a < b) }
   /** The one they're editing, before it's kept. */
   let watching = null
   /** What every variable is right now, and what each step of the one being edited gives. */
