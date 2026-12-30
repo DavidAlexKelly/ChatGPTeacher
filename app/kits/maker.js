@@ -1321,6 +1321,8 @@ canvas{touch-action:none;display:block}
     told.clear()
     for (const b of heads('start')) thread(b, [])
     endless()
+    // Keys they never let go of since last time still count.
+    for (const k of down) hold(k)
     drawKeys()
     // The first part is the main one, whichever was put down first.
     focus = [...kinds.values()].filter((k) => !k.about.ground).flatMap((k) => those(k.key))[0] ?? all[0] ?? null
@@ -1472,6 +1474,8 @@ canvas{touch-action:none;display:block}
     if (!k || e.metaKey || e.ctrlKey || e.altKey) return
     if (mode === 'playing' && ['space', 'up', 'down', 'left', 'right'].includes(k)) e.preventDefault()
     if (!e.repeat) press(k)
+    // Held since before the game could hear it, such as when the window looked away.
+    else if (!down.has(k)) { down.add(k); if (mode === 'playing') hold(k) }
   })
   addEventListener('keyup', (e) => lift(keyName(e)))
   addEventListener('blur', () => [...down].forEach(lift))
