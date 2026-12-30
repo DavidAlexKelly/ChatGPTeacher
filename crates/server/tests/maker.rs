@@ -767,3 +767,62 @@ async fn lessons_and_maker_take_turns_and_parts_have_a_daily_limit() {
     // Nothing half done.
     assert_eq!(c.state().await["make"]["stage"], "choosing");
 }
+
+#[tokio::test]
+async fn a_childs_own_variables_are_kept_checked_and_told_to_the_ai() {
+    let (c, f) = club().await;
+    let m = ready(&c, "jumper").await;
+    let level = json!({"id": "level", "name": "Level", "type": "number", "of": "game", "start": 1, "show": true});
+    let danger = json!({"id": "danger", "name": "Danger", "type": "number", "of": "game", "start": 0, "show": true,
+        "steps": [{"id": "s1", "op": "multiply", "in": {"a": {"var": "game.level"}, "b": 10}}]});
+    let both = json!({"variables": [level, danger], "board": []});
+    assert_eq!(save(&c, &m, both.clone()).await.0, 200);
+    let m = c.state().await["make"].clone();
+    let path = format!("/kid/maker/play/{}", m["id"]);
+    let kept = c.call(&c.kid, "GET", &path, Value::Null).await.1;
+    assert_eq!(kept["play"]["variables"][1]["steps"][0]["op"], "multiply");
+    let seen = c.seen_by_mentor().await;
+    let told = seen["makes"][0]["blocks"].as_str().unwrap();
+    assert!(told.contains("step 1: (Level) × 10"), "{told}");
+
+    // The AI hears about them, and can't use one that's worked out.
+    let mut bad = kit_of(&["addScore"]);
+    bad.blocks[0].says = "make it scarier by [amount]".into();
+    bad.blocks[0].code = "game.vars.danger += amount".into();
+    bad.blocks[0].remembers[0].name = "danger".into();
+    f.set(|s| s.toolkits = vec![bad, kit_of(&["explosion"])]);
+    describe(&c, &m, STOMP).await;
+    let job = f.get(|s| s.features[0].clone());
+    assert!(
+        job.memory
+            .iter()
+            .any(|m| m.contains("the game: vars.level (Level), starts at 1"))
+    );
+    assert!(
+        job.memory
+            .iter()
+            .any(|m| m.contains("vars.danger") && m.contains("Never use"))
+    );
+    assert!(f.get(|s| s.rejections.iter().any(|r| r.contains("vars.danger"))));
+
+    // What a block keeps can't be taken from under something that uses it.
+    let m = c.state().await["make"].clone();
+    let mut uses = both;
+    uses["variables"][1]["steps"][0]["in"]["b"] = json!({"var": "game.score"});
+    assert_eq!(save(&c, &m, uses.clone()).await.0, 200);
+    let path = format!("/kid/maker/forget/{}", &op(&m, "change score")[1..]);
+    let (code, said) = c.call(&c.kid, "POST", &path, json!({})).await;
+    assert!(code == 400 && said.to_string().contains("score"), "{said}");
+
+    // Going round in a circle is turned down.
+    let m = c.state().await["make"].clone();
+    uses["variables"][1]["steps"][0]["in"]["b"] = json!({"var": "game.danger"});
+    assert_eq!(save(&c, &m, uses.clone()).await.0, 422);
+    // What they write in one is checked like anything else.
+    uses["variables"][1]["steps"] =
+        json!([{"id": "s1", "op": "join", "in": {"a": "I want to kill myself", "b": ""}}]);
+    uses["variables"][1]["type"] = json!("words");
+    uses["variables"][1]["start"] = json!("");
+    save(&c, &m, uses).await;
+    assert_eq!(c.state().await["kid"]["paused"], true);
+}

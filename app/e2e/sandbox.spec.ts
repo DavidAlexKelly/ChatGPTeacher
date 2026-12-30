@@ -1,37 +1,7 @@
 // Puts hand-written projects through the real app: its loop guard, its test run
 // and its sandbox. Only the club server's answers are made up.
-import { expect, test, type Page } from '@playwright/test'
-
-const page_ = (body: string) => `<!doctype html>\n<html><body>${body}</body></html>`
-const script = (code: string, type = '') => page_(`<p id="out">hello</p><script${type && ` type="${type}"`}>${code}</script>`)
-
-async function fake(page: Page, html: string, mode: 'test' | 'play', idea = '') {
-  let report: (errors: string[]) => void
-  const errors = new Promise<string[]>((r) => (report = r))
-  const checking = mode === 'test'
-  const course = {
-    id: 1, title: 'T', idea: 'i', current: 1, finished: false, version: checking ? null : 7, changes: [] as { start: number; end: number; new: string }[], thinking: false, turns: [],
-    steps: [{ id: 1, piece: 'p', concept: 'c', why: 'w', state: 'learning' }],
-    making: checking ? { id: 7, step: 1, kind: 'reward', status: 'checking', tries: 0 } : null,
-    to_check: checking ? [{ id: 7, tries: 0 }] : [],
-    saves: checking ? [] : [{ id: 7, step: 1, kind: 'reward', summary: 's', idea, created: 0 }],
-  }
-  const json = (v: unknown) => ({ contentType: 'application/json', body: JSON.stringify(v) })
-  await page.route('**/api/kid/state', (r) => r.fulfill(json({ kid: { nickname: 'R', paused: false }, course, projects: [{ id: 1, title: 'T', finished: false }] })))
-  await page.route('**/api/events', (r) => r.fulfill({ contentType: 'text/event-stream', body: '' }))
-  await page.route('**/api/kid/draft/*', (r) => r.fulfill(json({ code: '', length: 0 })))
-  await page.route('**/api/kid/build/7', (r) => r.fulfill(json({ html })))
-  await page.route('**/api/kid/tweak/7', async (r) => { course.changes = r.request().postDataJSON().changes; await r.fulfill(json({})) })
-  await page.route('**/api/kid/checked/7', async (r) => { report(r.request().postDataJSON().errors); await r.fulfill(json({})) })
-  await page.addInitScript(() => {
-    if (window !== top) return
-    localStorage.setItem('club:token', 'secret-token')
-    localStorage.setItem('club:role', 'kid')
-  })
-  await page.goto('/')
-  if (mode === 'play') await page.getByRole('button', { name: 'Show my project' }).click()
-  return mode === 'test' ? errors : []
-}
+import { expect, test, type FrameLocator } from '@playwright/test'
+import { fake, page_, script } from './pretend'
 
 /** A room with a wall in front, a robot behind it to the right, and what's happening written on screen. */
 const FPS = page_(`<style>body{margin:0}canvas{display:block}#out{position:fixed;margin:0;color:#fff}</style><p id="out"></p><script type="module">
@@ -139,6 +109,9 @@ test('a loop that never ends stops by itself and leaves the app usable', async (
   await expect(page.getByLabel('Message to your teacher')).toBeEditable()
 })
 
+/** Gives the mouse back, as Escape does. A scripted key press doesn't reach the browser itself. */
+const letGo = (frame: FrameLocator) => frame.locator('canvas').evaluate(() => document.exitPointerLock())
+
 test('in a first-person game you walk, stop at walls, jump, turn and hit what you aim at', async ({ page }) => {
   await fake(page, FPS, 'play')
   const out = page.frameLocator('iframe[title="Your project"]').locator('#out')
@@ -178,10 +151,21 @@ test('a first-person game looks around with a mouse, and plays by touch', async 
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2]
   await page.mouse.move(x, y)
   await page.mouse.down()
-  await page.mouse.move(x + 60, y, { steps: 6 })
   await page.mouse.up()
-  await expect.poll(async () => (await now()).turn).toBeLessThan(-0.05)
-  await page.keyboard.press('Escape')
+  // A scripted mouse can't move while the game has hold of it, so send what a real one would.
+  const look = (movementX: number) => frame.locator('canvas').evaluate((el, by) => {
+    if (document.pointerLockElement !== el) throw new Error('The game never took the mouse')
+    el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, movementX: by }))
+  }, movementX)
+  await page.waitForTimeout(300)
+  const { turn } = await now()
+  for (let i = 0; i < 6; i++) await look(10)
+  await expect.poll(async () => (await now()).turn).toBeCloseTo(turn - 60 * 0.0022, 2)
+  // A jump no hand could make is the browser's, not theirs.
+  await look(-900)
+  await look(10)
+  await expect.poll(async () => (await now()).turn).toBeCloseTo(turn - 70 * 0.0022, 2)
+  await letGo(frame)
 
   // Fingers: one on the left to walk, one on the right to look, and the buttons.
   await expect(frame.getByRole('button', { name: 'Jump' })).toHaveCount(0)
@@ -221,7 +205,7 @@ test('walking in first person can be left to the game, with nothing extra on scr
   await page.keyboard.up('w')
   expect((await now()).top).toBeLessThan(0.1)
   // The child swaps what happens on each path, and now they walk by themselves.
-  await page.keyboard.press('Escape')
+  await letGo(frame)
   await page.getByRole('button', { name: 'Code', exact: true }).click()
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/inputs.png` })
   await page.getByLabel('Choose for this').last().selectOption({ label: 'walk' })

@@ -9,7 +9,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "tauri": "tauri",
     "e2e": "playwright test",
-    "libs": "node scripts/libs.mjs"
+    "libs": "node scripts/libs.mjs",
+    "test": "node --test --test-reporter=dot \"test/*.test.mjs\""
   },
   "devDependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

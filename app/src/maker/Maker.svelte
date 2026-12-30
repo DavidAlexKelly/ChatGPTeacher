@@ -13,11 +13,13 @@
   import Features from './Features.svelte'
   import Helper from './Helper.svelte'
   import Names from './Names.svelte'
-  import Numbers from './Numbers.svelte'
   import PartBox from './PartBox.svelte'
   import PartTester from './PartTester.svelte'
   import Stage from './Stage.svelte'
-  import type { Coded, Make, Named, Play, Seen, Stack } from './types'
+  import VariableList from './VariableList.svelte'
+  import Variables from './Variables.svelte'
+  import type { Coded, Live, Make, Memory, Named, Play, Seen, Stack } from './types'
+  import { named } from './variables'
 
   let { m }: { m: Make } = $props()
   // This is made anew for each game, so its number never changes.
@@ -33,7 +35,7 @@
   let playing = $state(false)
   let error = $state('')
   let pane = $state<'blocks' | 'game' | 'help'>('blocks')
-  let below = $state<'part' | 'blocks' | 'ideas' | 'numbers' | 'help' | 'saves'>('blocks')
+  let below = $state<'part' | 'blocks' | 'ideas' | 'variables' | 'help' | 'saves'>('blocks')
   let code = $state(false)
   let naming = $state(false)
   let width = $state(1200)
@@ -53,13 +55,13 @@
   async function load() {
     try {
       const r = await api<{ play: Partial<Play>; rev: number }>('GET', `/kid/maker/play/${id}`)
-      const blank: Play = { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, done: [] }
+      const blank: Play = { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, variables: [], done: [] }
       let next: Play = { ...blank, ...r.play }
       rev = r.rev
       // Changes that never reached the server, from before a crash or lost Wi-Fi.
       try {
         const d = JSON.parse(localStorage.getItem(DRAFT) ?? 'null')
-        if (d?.rev === rev && d.play?.board) { next = d.play; soon() } else localStorage.removeItem(DRAFT)
+        if (d?.rev === rev && d.play?.board) { next = { ...blank, ...d.play }; soon() } else localStorage.removeItem(DRAFT)
       } catch { localStorage.removeItem(DRAFT) }
       play = next
       loads++
@@ -156,12 +158,15 @@
   let chosen = $derived(m.parts.find((p) => p.key === part) ?? null)
   let spot = $derived(play?.places.find((p) => p.id === place && p.part === part) ?? play?.places.find((p) => p.part === part) ?? null)
   let news = $derived(m.asks.filter((f) => f.status === 'done' && f.who !== 'start' && f.who !== 'mend' && (f.already.length || m.tools.some((t) => t.ask === f.id))).at(-1) ?? null)
-  let around = $derived({ tools: m.tools, news, tricks: play?.tricks ?? [], parts: m.parts.filter((p) => p.about).map((p) => ({ key: p.key, name: p.name, about: p.about })) })
   let memory = $derived(play ? memoryOf(play, m.parts, m.tools, m.notes) : [])
+  // Nobody counts the health of a floor.
+  let vars = $derived(memory.filter((v) => v.mine || v.part === 'game' || !m.parts.find((p) => p.key === v.part)?.about?.ground)
+    .map((v) => ({ key: v.key, part: v.part, name: v.name, label: v.label, text: named(v), type: v.type, fixed: !!v.steps, mine: v.mine })))
+  let around = $derived({ tools: m.tools, news, vars, tricks: play?.tricks ?? [], parts: m.parts.filter((p) => p.about).map((p) => ({ key: p.key, name: p.name, about: p.about })) })
   // Only when it really changes, so drawers don't jump about with every refresh.
-  let steady = $state.raw<typeof around | null>(null)
-  $effect(() => { const a = around; untrack(() => { if (JSON.stringify(a) !== JSON.stringify(steady)) steady = $state.snapshot(a) as typeof a }) })
-  let stamp = $derived(`${loads}|${JSON.stringify([around.tricks, around.parts.map((p) => [p.key, p.name])])}`)
+  let same: typeof around | null = null
+  let steady = $derived.by(() => { if (JSON.stringify(around) !== JSON.stringify(same)) same = $state.snapshot(around) as typeof around; return same })
+  let stamp = $derived(`${loads}|${JSON.stringify([steady?.tricks, steady?.parts.map((p) => [p.key, p.name]), steady?.vars.filter((v) => v.mine).map((v) => [v.key, v.label, v.type, v.fixed])])}`)
 
   function pick(key: string) {
     if (!playing) stage?.still()
@@ -186,7 +191,8 @@
     else if (t.type === 'pulse') {
       editor?.glow(t.glow)
       if (t.mode !== 'trying') seen = { ...seen, judged: t.judged, vars: t.vars }
-    } else if (t.type === 'picked') { if (t.part !== part) pick(t.part); place = t.place }
+    } else if (t.type === 'values') live = { now: t.now, steps: t.steps, result: t.result }
+    else if (t.type === 'picked') { if (t.part !== part) pick(t.part); place = t.place }
     else if (t.type === 'placed' && play) change({ ...play, places: play.places.map((p) => (p.id === t.id ? { ...p, x: t.x, y: t.y } : p)) })
     else if (t.type === 'trouble') {
       seen.trouble = [...seen.trouble, t.text].slice(-5)
@@ -219,6 +225,22 @@
     setTimeout(() => stage?.go())
   }
 
+  // ---- variables ----
+
+  /** The one that's open: its key, `new`, or nothing when it's shut. */
+  let variable = $state<string | null>(null)
+  let panel = $state<ReturnType<typeof Variables>>()
+  let live = $state.raw<Live>({ now: {}, steps: [], result: null })
+  let draft = $state.raw<Memory | null>(null)
+  function vary(key: string) {
+    editor?.flush()
+    code = false
+    pane = 'blocks'
+    if (variable !== null) panel?.go(key)
+    else variable = key
+  }
+  $effect(() => { if (stage) stage.watch(variable !== null || below === 'variables', draft) })
+
   // ---- names, ideas, code ----
 
   let used = $derived(new Set(play ? play.board.flatMap((s) => [...every(s.blocks)]).flatMap((b) => [b.with?.trick].filter((v): v is string => typeof v === 'string')) : []))
@@ -230,6 +252,7 @@
   const tick = (i: number) => { if (play) change({ ...play, done: play.done.includes(i) ? play.done.filter((d) => d !== i) : [...play.done, i] }) }
   let ops = $derived(new Set(play ? play.board.flatMap((s) => [...every(s.blocks)]).map((b) => b.op) : []))
   function describe() {
+    variable = null
     below = 'blocks'
     pane = 'help'
     setTimeout(() => features?.focus())
@@ -237,6 +260,7 @@
   function shown() {
     pane = 'blocks'
     code = false
+    variable = null
     setTimeout(() => editor?.pull('New'))
   }
   function say(text: string) {
@@ -281,18 +305,21 @@
       </div>
       <div class="tools row">
         <button class="small feature" onclick={describe}>+ Describe a feature</button>
-        <button class="small" onclick={() => editor?.undo(false)} disabled={code}>Undo</button>
-        <button class="small" onclick={() => editor?.undo(true)} disabled={code}>Redo</button>
-        <button class="small" aria-pressed={code} onclick={() => { editor?.flush(); code = !code }}>{code ? 'Back to blocks' : 'Show as code'}</button>
+        <button class="small" onclick={() => editor?.undo(false)} disabled={code || variable !== null}>Undo</button>
+        <button class="small" onclick={() => editor?.undo(true)} disabled={code || variable !== null}>Redo</button>
+        <button class="small" aria-pressed={code} onclick={() => { editor?.flush(); variable = null; code = !code }}>{code ? 'Back to blocks' : 'Show as code'}</button>
         <span class="small soft saved" role="status">{unsaved ? 'Saving…' : 'Saved'}</span>
       </div>
       <div class="work">
         {#if steady}
           <Editor bind:this={editor} around={steady} {stamp} {narrow} stacks={play.board} onchange={edit}
-            ontry={(b) => { if (!playing) stage?.tryOut(b) }} onnames={() => (naming = true)} onfeature={describe} />
-          {#if !play.board.length && !code}
+            ontry={(b) => { if (!playing) stage?.tryOut(b) }} onnames={() => (naming = true)} onvariables={(make) => vary(make ? 'new' : '')} onfeature={describe} />
+          {#if !play.board.length && !code && variable === null}
             <p class="hint">Drag in a block from <strong>When</strong>, then put one from <strong>Actions</strong> inside it. Press Play to see it work.</p>
           {/if}
+        {/if}
+        {#if variable !== null}
+          <Variables bind:this={panel} {memory} {play} parts={around.parts} tools={m.tools} {live} first={variable} onplay={(p) => change(p)} onwatch={(d) => (draft = d)} onclose={() => (variable = null)} />
         {/if}
         {#if code}
           <div class="code"><p class="small soft">These are the same blocks, written as JavaScript.</p><pre>{asCode(play, m.tools, m.notes, m.parts)}</pre></div>
@@ -316,7 +343,7 @@
           <button class="small" aria-pressed={below === 'blocks'} onclick={() => (below = 'blocks')}>New blocks</button>
           {#if chosen?.about}<button class="small part" aria-pressed={below === 'part'} onclick={() => (below = 'part')}>{chosen.name}</button>{/if}
           <button class="small" aria-pressed={below === 'ideas'} onclick={() => (below = 'ideas')}>Ideas</button>
-          <button class="small" aria-pressed={below === 'numbers'} onclick={() => (below = 'numbers')}>Numbers</button>
+          <button class="small" aria-pressed={below === 'variables'} onclick={() => (below = 'variables')}>Variables</button>
           <button class="small" aria-pressed={below === 'help'} onclick={() => (below = 'help')}>Help</button>
           <button class="small" aria-pressed={below === 'saves'} onclick={() => (below = 'saves')}>Save points</button>
         </div>
@@ -324,7 +351,7 @@
           {#if below === 'part' && chosen?.about}
             <PartBox part={chosen} {play} place={spot} locked={playing} onplay={(p) => change(p)} onpick={(p) => (place = p)} onremove={() => remove(chosen!.id)} />
           {:else if below === 'blocks'}<Features bind:this={features} {m} used={ops} onshow={shown} />
-          {:else if below === 'numbers'}<Numbers {memory} {play} locked={playing} onplay={(p) => change(p)} />
+          {:else if below === 'variables'}<VariableList {memory} {play} {live} locked={playing} onplay={(p) => change(p)} onopen={vary} />
           {:else if below === 'help'}<Helper bind:this={helper} {m} seen={() => seen} before={flush} />
           {:else if below === 'saves'}
             <ul class="stack tight">

@@ -8,6 +8,7 @@ Read [PROJECT.md](PROJECT.md) first. All three phases of version 2 are written, 
 |---|---|
 | Rules, server, screens, sandbox, scripted demo | Built and tested |
 | Maker, the hands-off way | Built, then redesigned twice after the owner tried it: the AI makes the things and small general blocks, and the child joins them up. Tested with scripted replies |
+| Ready-made kits for the AI | About 70 built, with guides, and tested by themselves and in a browser. **The real AI hasn't built with them yet,** so what they save isn't known. No one has judged how each feels to play |
 | Mentor's screens | Built and tested. Notes reach the teacher's instructions and their use is shown. Whether they change how the real AI teaches is untested |
 | Real AI | The owner has made games in lessons with it, and the teaching was changed to suit. In Maker it has made a game's things. **Turning a described feature into blocks has never been tried with it.** The tests use a stand-in |
 | Mac app | Built and driven through a whole piece, with a hostile project |
@@ -24,6 +25,8 @@ Read [PROJECT.md](PROJECT.md) first. All three phases of version 2 are written, 
 3. Note the waiting time for each lesson and build. The mentor's page shows tokens used, and `usage` in an export has them per day and model.
 4. Add a note such as "focus more on loops", and see whether the next replies change.
 5. Adjust `skills/*.md`, restart with `--skills-dir skills`, and go again.
+
+**Then see what the kits save.** Run `kit_costs` (see the README) and play what comes out. If a game is no cheaper with kits, look at which guides it was given and how much it still wrote. After a week of real use, read `--kit-report`: kits nobody uses can lose their guides, and what the AI keeps writing itself should become a kit or a setting.
 
 **Then the same for Maker.** The three ready-made kits don't use the AI until you ask for something, so start with them. Then:
 

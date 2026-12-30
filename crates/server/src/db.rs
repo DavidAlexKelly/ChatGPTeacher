@@ -72,6 +72,10 @@ CREATE TABLE IF NOT EXISTS usage(
   kid_id INTEGER NOT NULL REFERENCES kids ON DELETE CASCADE, day INTEGER NOT NULL, model TEXT NOT NULL,
   calls INTEGER NOT NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL,
   PRIMARY KEY(kid_id, day, model));
+-- Which kits builds use, and which are missing. Not linked to a child.
+CREATE TABLE IF NOT EXISTS library(
+  day INTEGER NOT NULL, what TEXT NOT NULL, name TEXT NOT NULL, times INTEGER NOT NULL,
+  PRIMARY KEY(day, what, name));
 CREATE TABLE IF NOT EXISTS flags(
   id INTEGER PRIMARY KEY, kid_id INTEGER NOT NULL REFERENCES kids ON DELETE CASCADE,
   reason TEXT NOT NULL, excerpt TEXT NOT NULL, created INTEGER NOT NULL, resolved INTEGER);

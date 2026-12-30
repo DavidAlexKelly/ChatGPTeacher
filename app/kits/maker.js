@@ -3,6 +3,10 @@
 // the AI writes: the parts (skills/parts.md), and what the child wrote in their
 // blocks (skills/blocks.md). The app outside sends messages in, and hears back.
 // See app/src/maker/Stage.svelte.
+import { clear } from 'kits/core'
+import { paths } from 'kits/paths'
+import { rig2d, rig3d } from 'kits/rigs'
+import { FEELS } from 'kits/vehicle'
 const STEP = 1 / 30
 const MOST_COPIES = 150
 const MOST_OPS = 20_000
@@ -14,6 +18,8 @@ const NEAR = 0.15
 const DOTS = 50 // How many of a drawing's dots make one step.
 const HELD_TRIES = 20
 const LISTED = new Set(['hit', 'apart', 'touching', 'near'])
+const ASKS = new Set(['touching', 'near', 'down', 'compare', 'same', 'truth', 'both', 'either', 'not', 'chance', 'check'])
+const LONGEST_WORDS = 200
 const RAD = Math.PI / 180
 
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
@@ -132,7 +138,7 @@ async function make3d(home, kit) {
     build(kind, colours) {
       const group = new THREE.Group()
       const parts = {}
-      const look = kind.code.look({ THREE, colours, parts, canvas: canvasOf })
+      const look = kind.code.look({ THREE, colours, parts, canvas: canvasOf, rig: (o) => rig3d(THREE, o) })
       if (!look?.isObject3D) throw new Error("look() must return a Three.js object")
       group.add(look)
       group.traverse((o) => {
@@ -167,7 +173,7 @@ async function make3d(home, kit) {
       const at = (k) => was[k] + (me[k] - was[k]) * part
       let spin = me.direction - was.direction
       spin = ((spin + 540) % 360) - 180
-      model.group.position.set(at('x'), at('height') + (it.kind.about.ground ? 0.01 : 0), -at('y'))
+      model.group.position.set(at('x'), at('height') + (it.kind.about.ground ? 0.01 : 0) + it.float * me.size, -at('y'))
       model.group.rotation.y = -(was.direction + spin * part) * RAD
       model.group.scale.setScalar(Math.max(0.01, me.size))
       model.group.visible = me.visible && it !== this.eyes
@@ -279,7 +285,7 @@ function make2d(home, kit) {
   function paint(p, it, x, y, dir) {
     const { me, kind } = it
     p.save()
-    p.translate(x, y)
+    p.translate(x, side ? y - it.float * scale * me.size : y)
     const s = (scale / DOTS) * Math.max(0.01, me.size)
     p.scale(s, s)
     if (kind.about.turns === 'spin') p.rotate(dir * RAD)
@@ -297,7 +303,12 @@ function make2d(home, kit) {
     },
     build(kind, colours) {
       if (typeof kind.code.draw !== 'function') throw new Error('The part has no draw()')
-      return { colours, parts: {}, canvas: canvasOf }
+      // A ready-made body, drawn 50 dots to a step like everything else.
+      const rig = (o) => {
+        const body = rig2d({ ...(typeof o === 'string' ? { preset: o } : o), view: kit.view })
+        return { ...body, act: () => body.act(), animate: (seconds, how) => body.animate(seconds, how), draw(p) { p.save(); p.scale(DOTS, DOTS); try { body.draw(p) } finally { p.restore() } } }
+      }
+      return { colours, parts: {}, canvas: canvasOf, rig }
     },
     measure: () => null,
     /** Everything it draws, written down. */
@@ -308,10 +319,12 @@ function make2d(home, kit) {
         get: (t, k) => (typeof t[k] === 'function' ? (...a) => { said.push(k, ...a.map((x) => (typeof x === 'object' ? 'o' : typeof x === 'number' ? x.toFixed(2) : x))); return t[k](...a) } : t[k]),
         set: (t, k, v) => { said.push(k, typeof v === 'object' ? 'o' : v); t[k] = v; return true },
       })
-      const old = it.me.glow
+      const [old, float] = [it.me.glow, it.float]
       it.me.glow = null
+      it.float = 0
       paint(spy, it, 150, 150, it.me.direction)
       it.me.glow = old
+      it.float = float
       return said.join()
     },
     add() {}, drop() {}, place() {},
@@ -436,7 +449,8 @@ canvas{touch-action:none;display:block}
   let kit = { view: '3d', sky: '#9fd8ff', ground: '#6fbf6a' }
   let art
   let play = { places: [], board: [], tricks: [], looks: {} }
-  /** What the game keeps track of: { part, of, name, label, start, show, used }. */
+  /** What the game keeps track of: { key, part, of, name, label, type, start, show, used, steps }.
+   * The type is number, words or ask. One with steps is worked out, not kept. */
   let memory = []
   /** The blocks the AI made, by op: { slots, kind, again, f }. */
   let tools = new Map()
@@ -476,6 +490,123 @@ canvas{touch-action:none;display:block}
     tell('trouble', { text: String(text).slice(0, 300), part, block })
   }
 
+  // ---- variables ----
+
+  const BLANK = { number: 0, words: '', ask: false }
+  /** A value as the type a variable has. */
+  function as(type, v) {
+    if (type === 'words') return tidy(v ?? '').slice(0, LONGEST_WORDS)
+    if (type === 'ask') return v === true || (typeof v === 'string' ? ['yes', 'true'].includes(v.trim().toLowerCase()) : !!v)
+    return num(v)
+  }
+  const alike = (a, b) => tidy(a).trim().toLowerCase() === tidy(b).trim().toLowerCase()
+  const known = (key) => memory.find((m) => `${m.part}.${m.name}` === key)
+  /** Gives somebody, or the game, a variable. One that's worked out can be read and never changed. */
+  function equip(on, m, it = null) {
+    const now = Object.getOwnPropertyDescriptor(on, m.name)
+    if (m.steps) Object.defineProperty(on, m.name, { get: () => work(m, it), set() {}, configurable: true, enumerable: true })
+    else if (!now || now.get || (m.type && typeof now.value !== typeof BLANK[m.type])) Object.defineProperty(on, m.name, { value: m.start, writable: true, configurable: true, enumerable: true })
+  }
+  /** What a variable is now. For one that belongs to a thing, it's that of `it`, or of the nearest. */
+  function read(key, it) {
+    const m = known(key)
+    if (!m) return undefined
+    if (m.part === 'game') return m.steps ? work(m, it) : vars[m.name]
+    const who = it?.kind.key === m.part ? it : it ? nearest(it, those(m.part)) : those(m.part)[0]
+    if (!who) return BLANK[m.type ?? 'number']
+    return m.steps ? work(m, who) : who.me.vars[m.name]
+  }
+  /** What's been worked out so far, so that one used in many places is only worked out once. */
+  let worked = null
+  /** Works a variable out, a step at a time. `out` gets what each step gave. */
+  function work(m, it, out) {
+    const first = !worked
+    if (first) worked = new Map()
+    const mine = worked.get(m) ?? worked.set(m, new Map()).get(m)
+    // One that needs itself gets a blank, instead of going round for ever.
+    if (mine.has(it)) { const v = mine.get(it); if (first) worked = null; return v }
+    mine.set(it, BLANK[m.type ?? 'number'])
+    try {
+      const got = new Map()
+      let last
+      for (const s of m.steps) {
+        const gap = (name) => { const v = s.in?.[name]; return v && typeof v === 'object' ? ('step' in v ? got.get(v.step) : read(v.var, it)) : v }
+        last = step(s, gap, it)
+        got.set(s.id, last)
+        out?.push(last)
+      }
+      const v = as(m.type ?? 'number', last)
+      mine.set(it, v)
+      return v
+    } finally {
+      if (first) worked = null
+    }
+  }
+  /** One step. They're listed in app/src/maker/steps.json. */
+  function step(s, gap, it) {
+    const given = ['a', 'b', 'c', 'd', 'e', 'f'].filter((k) => k in (s.in ?? {}))
+    const [n, yes] = [(k) => num(gap(k)), (k) => as('ask', gap(k))]
+    const every = () => { const m = known(gap('each')); return m ? those(m.part).map((i) => num(read(gap('each'), i))) : [] }
+    const most = (all, pick) => (all.length ? all.reduce((a, b) => pick(a, b)) : 0)
+    const out = (() => {
+      switch (s.op) {
+        case 'add': return given.reduce((t, k) => t + n(k), 0)
+        case 'subtract': return n('a') - n('b')
+        case 'multiply': return given.reduce((t, k) => t * n(k), 1)
+        case 'divide': return n('b') ? n('a') / n('b') : 0
+        case 'round': {
+          const by = 10 ** clamp(Math.round(n('places')), 0, 6)
+          // 1.1 × 10 isn't quite 11 to a computer, and mustn't round up to 12.
+          return ({ up: Math.ceil, down: Math.floor }[gap('way')] ?? Math.round)(Number((n('a') * by).toPrecision(14))) / by
+        }
+        case 'absolute': return Math.abs(n('a'))
+        case 'negate': return 0 - n('a')
+        case 'smallest': return Math.min(...given.map(n))
+        case 'largest': return Math.max(...given.map(n))
+        case 'keep': return clamp(n('a'), Math.min(n('low'), n('high')), Math.max(n('low'), n('high')))
+        case 'if': return as(s.as ?? 'number', yes('test') ? gap('then') : gap('else'))
+        case 'compare': return than(n('a'), gap('sign'), n('b'))
+        case 'same': return alike(gap('a'), gap('b'))
+        case 'matches': {
+          const [a, b] = ['a', 'b'].map((k) => tidy(gap(k) ?? '').toLowerCase())
+          return { not: !alike(a, b), has: a.includes(b), hasnt: !a.includes(b), starts: a.startsWith(b), ends: a.endsWith(b) }[gap('how')] ?? alike(a, b)
+        }
+        case 'both': return given.every(yes)
+        case 'either': return given.some(yes)
+        case 'not': return !yes('a')
+        case 'join': return as('words', given.map((k) => tidy(gap(k))).join(''))
+        case 'tonumber': return num(gap('a'))
+        case 'some': return those(gap('thing')).length > 0
+        case 'none': return !those(gap('thing')).length
+        case 'property': {
+          const some = those(gap('thing'))
+          const who = some.includes(it) ? it : it ? nearest(it, some) : some[0]
+          return STATE.includes(gap('what')) ? num(who?.me[gap('what')]) : 0
+        }
+        case 'count': return those(gap('thing')).length
+        case 'total': return every().reduce((a, b) => a + b, 0)
+        case 'average': return every().reduce((a, b) => a + b, 0) / (every().length || 1)
+        case 'highest': return most(every(), Math.max)
+        case 'lowest': return most(every(), Math.min)
+        case 'seconds': return clock
+      }
+    })()
+    return typeof out === 'number' ? num(out) : out
+  }
+  const than = (a, sign, b) => { const same = Math.abs(a - b) < 1e-6; return { '=': same, '≠': !same, '≤': same || a < b, '≥': same || a > b, '>': !same && a > b }[sign] ?? (!same && a < b) }
+  /** The one they're editing, before it's kept. */
+  let watching = null
+  /** What every variable is right now, and what each step of the one being edited gives. */
+  function report() {
+    const now = {}
+    for (const m of memory) now[`${m.part}.${m.name}`] = m.part === 'game' || those(m.part).length ? read(`${m.part}.${m.name}`, null) : null
+    const steps = []
+    let result = null
+    const d = watching.draft
+    if (d?.steps) result = work(d, d.part === 'game' ? null : those(d.part)[0] ?? null, steps)
+    tell('values', { now, steps, result })
+  }
+
   // ---- parts ----
 
   async function learn({ key, name, about, code }) {
@@ -499,19 +630,67 @@ canvas{touch-action:none;display:block}
     const me = {
       x: num(at.x), y: num(at.y), height: num(at.height), direction: num(at.direction), speed: num(at.speed), rise: num(at.rise),
       size: clamp(num(at.size ?? look.size ?? 1), 0.05, 20), visible: true, onGround: !kind.about.falls || num(kit.view === 'side' ? at.y : at.height) <= 0, glow: null, data: {},
-      forward(n) { const r = me.direction * RAD; me.x += Math.sin(r) * num(n); if (kit.view !== 'side') me.y += Math.cos(r) * num(n) },
+      forward(n) {
+        const r = me.direction * RAD
+        // Something with a feel sets off gently and slides on, and gets just as far in the end.
+        const to = it.feel ? it.owed : me
+        to.x += Math.sin(r) * num(n)
+        if (kit.view !== 'side') to.y += Math.cos(r) * num(n)
+      },
+      /** How fast it's really going, whatever is moving it. */
+      get speedNow() { return it.going },
       turn(n) { me.direction += num(n) },
       sound(n) { it.noise++; if (!quiet) sound(n) },
       burst(colour, much) { it.noise++; if (!quiet && !it.gone) art.burst(it, colour, clamp(num(much ?? 24), 1, 60)) },
       say(words, seconds = 2) { it.noise++; it.saying = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
       // The rest is for what the child writes. Parts aren't told about it.
       name: kind.name, vars: {},
-      goTo(x, y) { if (typeof x === 'object') { me.x = num(x?.x); me.y = num(x?.y); me.height = num(x?.height) } else { me.x = num(x); me.y = num(y) } remember(it) },
-      home() { me.x = num(at.x); me.y = num(at.y); me.height = num(at.height); me.direction = num(at.direction); me.speed = me.rise = 0; remember(it) },
+      goTo(x, y) { if (typeof x === 'object') { me.x = num(x?.x); me.y = num(x?.y); me.height = num(x?.height) } else { me.x = num(x); me.y = num(y) } stop(it); remember(it) },
+      home() { me.x = num(at.x); me.y = num(at.y); me.height = num(at.height); me.direction = num(at.direction); me.speed = me.rise = 0; stop(it); remember(it) },
       turnTo(x, y) {
         const to = typeof x === 'object' ? x : { x, y }
         if (!to || (to.x === me.x && to.y === me.y)) return
         me.direction = side() ? (to.x < me.x ? 270 : 90) : Math.atan2(num(to.x) - me.x, num(to.y) - me.y) / RAD
+      },
+      /** Turns towards something, but only so far at once. */
+      turnTowards(o, most) {
+        const was = me.direction
+        me.turnTo(o)
+        if (side()) return
+        const gap = ((me.direction - was + 540) % 360 + 360) % 360 - 180
+        me.direction = was + clamp(gap, -Math.abs(num(most)), Math.abs(num(most)))
+      },
+      /** Goes towards something, round anything solid, and never past it. */
+      goTowards(o, n) {
+        if (!o || !num(n)) return
+        if (num(n) < 0) { me.turnTo(o); me.forward(n); return }
+        const to = way(it, o)
+        const far = side() ? Math.abs(num(to.x) - me.x) : Math.hypot(num(to.x) - me.x, num(to.y) - me.y)
+        if (far < 1e-3) return
+        me.turnTo(to)
+        me.forward(Math.min(num(n), far))
+      },
+      /** Is there nothing solid between them? */
+      sees: (o) => !!o && !o.gone && clear(flat(me), flat(o), walls(it, o)),
+      /** Throws it, so that it comes down on something. */
+      throwTo(o, high = 3) {
+        if (!o) return
+        const up = side() ? 'y' : 'height'
+        const far = side() ? Math.abs(num(o.x) - me.x) : Math.hypot(num(o.x) - me.x, num(o.y) - me.y)
+        const climb = kit.view === 'top' ? 0 : num(o[up]) - me[up]
+        me.turnTo(o)
+        let seconds = far / 15
+        if (kit.view !== 'top' && kind.about.falls) {
+          const pull = GRAVITY * (it.feel?.fall ?? 1)
+          const peak = Math.max(num(high), climb + 0.5, 0.3)
+          me.rise = Math.sqrt(2 * pull * peak)
+          seconds = me.rise / pull + Math.sqrt((2 * (peak - climb)) / pull)
+          me.rise += (pull * STEP) / 2
+          it.thrown = true
+        } else me.rise = seconds > 0.05 ? climb / seconds : 0
+        me.speed = Math.min(FAST, far / Math.max(seconds, STEP))
+        // It's thrown, so it's at full speed straight away.
+        if (it.feel) { const slip = me.speed * STEP / (1 - Math.exp(-it.feel.go * STEP)) - me.speed * STEP, r = me.direction * RAD; Object.assign(it.owed, { x: Math.sin(r) * slip, y: side() ? 0 : Math.cos(r) * slip }) }
       },
       distanceTo: (o) => (o ? Math.hypot(me.x - num(o.x), me.y - num(o.y), me.height - num(o.height)) : 9999),
       touching: (o) => { const b = whose.get(o); return !!b && touching(it, b) },
@@ -519,13 +698,43 @@ canvas{touch-action:none;display:block}
       remove() { it.gone = true },
       get gone() { return it.gone },
     }
-    for (const m of memory) if (m.part === kind.key) me.vars[m.name] = m.start
-    const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false }
+    const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false, feel: FEELS[kind.about.moves] ?? null, owed: { x: 0, y: 0 }, going: 0, float: FEELS[kind.about.moves]?.hover ?? 0, bob: Math.random() * 6, thrown: false }
+    for (const m of memory) if (m.part === kind.key) equip(me.vars, m, it)
     whose.set(me, it)
     remember(it)
     return it
   }
   const whose = new WeakMap()
+  const stop = (it) => { it.owed.x = it.owed.y = it.going = 0; it.thrown = false; it.way = null }
+  // The kits it uses have z towards you, where this has y away.
+  const flat = (p) => ({ x: num(p.x), z: -num(p.y) })
+  /** Solid things that could be in the way of `it`, but not `to`. */
+  function walls(it, to = null, more = 0) {
+    const tall = sized(it).t
+    return all.filter((s) => s !== it && s.me !== to && s.kind.about.solid && !s.gone && s.me.visible && (side() || kit.view === 'top' || (it.me.height < s.me.height + sized(s).t && it.me.height + tall > s.me.height))).map((s) => {
+      const q = sized(s)
+      return side() ? { x: s.me.x, z: -(s.me.y + q.t / 2), w: q.w, d: q.t } : { ...flat(s.me), w: q.w + more, d: q.l + more, turn: -s.me.direction * RAD }
+    })
+  }
+  /** The next place to go to on the way to something. */
+  function way(it, to) {
+    const { me } = it
+    if (side()) return to
+    const p = sized(it), room = Math.min(p.w, p.l) / 2
+    const fat = walls(it, to, room * 1.8)
+    if (!fat.length || clear(flat(me), flat(to), fat)) { it.way = null; return to }
+    if (!it.way || clock - it.way.at > 0.6 || Math.hypot(it.way.x - num(to.x), it.way.y - num(to.y)) > 2) {
+      const edge = 10 + room * 2
+      const [left, back] = [Math.min(me.x, num(to.x)) - edge, Math.min(-me.y, -num(to.y)) - edge]
+      const [wide, deep] = [Math.abs(me.x - num(to.x)) + edge * 2, Math.abs(me.y - num(to.y)) + edge * 2]
+      const cell = Math.max(0.5, Math.max(wide, deep) / 60)
+      const map = paths({ x: left, z: back, wide, deep, cell, margin: room, walls: walls(it, to).filter((w) => w.x > left - 80 && w.x < left + wide + 80) })
+      it.way = { at: clock, x: num(to.x), y: num(to.y), list: map.find(flat(me), flat(to))?.slice(1) ?? [] }
+    }
+    const { list } = it.way
+    while (list.length > 1 && (Math.hypot(list[0].x - me.x, -list[0].z - me.y) < 0.3 || clear(flat(me), list[1], fat))) list.shift()
+    return list.length > 1 || (list.length && it.way) ? { x: list[0].x, y: -list[0].z } : to
+  }
   function spawn(kind, at) {
     const it = being(kind, at)
     const colours = { ...kind.about.colours, ...play.looks[kind.key]?.colours }
@@ -580,7 +789,8 @@ canvas{touch-action:none;display:block}
     for (const el of over.querySelectorAll('.say')) el.remove()
     all = []
     for (const el of over.querySelectorAll('.badge, .news')) el.remove()
-    vars = Object.fromEntries(memory.filter((m) => m.part === 'game').map((m) => [m.name, m.start]))
+    vars = {}
+    for (const m of memory) if (m.part === 'game') equip(vars, m)
     later = []
     were = new Map()
     news = null
@@ -651,18 +861,54 @@ canvas{touch-action:none;display:block}
   const nearest = (it, some) => [...some].filter((i) => i !== it).sort((a, b) => gap(it, a) - gap(it, b))[0]
   const gap = (a, b) => Math.hypot(a.me.x - b.me.x, a.me.y - b.me.y, a.me.height - b.me.height)
 
+  /** Moves something with a feel by some of what it owes, and turns the rest to face its way. */
+  function slide(it) {
+    const { me, feel, owed } = it
+    const r = me.direction * RAD, [a, b] = [Math.sin(r), Math.cos(r)]
+    const all = Math.hypot(owed.x, owed.y)
+    if (all < 1e-4) { owed.x = owed.y = 0; return }
+    const across = side() ? 0 : (owed.x * b - owed.y * a) * Math.exp(-feel.grip * STEP)
+    const along = (owed.x * a + owed.y * b < 0 ? -1 : 1) * Math.sqrt(Math.max(0, all * all - across * across))
+    const x = side() ? owed.x : along * a + across * b, y = side() ? 0 : along * b - across * a
+    const part = 1 - Math.exp(-feel.go * STEP)
+    me.x += x * part
+    me.y += y * part
+    owed.x = clamp(x * (1 - part), -60, 60)
+    owed.y = clamp(y * (1 - part), -60, 60)
+  }
+  /** Comes down on something: stops, or springs up again. */
+  function land(it) {
+    const { me, feel } = it
+    if (it.thrown) { me.speed = 0; stop(it) }
+    if (feel?.spring && me.rise < -5) me.rise *= -feel.spring
+    else me.rise = Math.max(0, me.rise)
+    me.onGround = me.rise <= 0
+  }
   function motion(it) {
-    const { me, kind, was } = it
+    const { me, was, feel, owed } = it
     if (me.speed) me.forward(me.speed * STEP)
+    if (feel) slide(it)
+    const at = [me.x, me.y]
+    settle(it)
+    // What a wall pushed back isn't owed any more.
+    const [px, py] = [me.x - at[0], side() ? 0 : me.y - at[1]]
+    const push = Math.hypot(px, py)
+    if (feel && push > 1e-6) { const into = (owed.x * px + owed.y * py) / push; if (into < 0) { owed.x -= (into * px) / push; owed.y -= (into * py) / push } }
+    if (feel?.bob) it.float = (feel.hover ?? 0) + Math.sin(clock * 2.4 + it.bob) * feel.bob
+    const r = me.direction * RAD, [dx, dy] = [me.x - was.x, side() ? 0 : me.y - was.y]
+    it.going = (Math.hypot(dx, dy) / STEP) * (dx * Math.sin(r) + dy * Math.cos(r) < -1e-6 ? -1 : 1)
+  }
+  function settle(it) {
+    const { me, kind, was } = it
     const up = side() ? 'y' : 'height'
     if (kit.view === 'top' || !kind.about.falls) {
       if (me.rise) me[up] += me.rise * STEP
       if (kit.view === '3d' && me.height < 0) { me.height = 0; me.rise = Math.max(0, me.rise) }
     } else {
-      me.rise = Math.max(-28, me.rise - GRAVITY * STEP)
+      me.rise = Math.max(-28, me.rise - GRAVITY * (it.feel?.fall ?? 1) * STEP)
       me[up] += me.rise * STEP
       me.onGround = false
-      if (me[up] <= 0) { me[up] = 0; me.rise = Math.max(0, me.rise); me.onGround = me.rise <= 0 }
+      if (me[up] <= 0) { me[up] = 0; land(it) }
     }
     if (kind.about.solid || kind.about.ground || (kit.view !== '3d' && !kind.about.falls && me.x === was.x && me.y === was.y)) return
     const p = sized(it)
@@ -673,14 +919,14 @@ canvas{touch-action:none;display:block}
         const dx = (p.w * 0.8 + q.w) / 2 - Math.abs(me.x - s.me.x)
         const top = s.me.y + q.t
         if (dx <= 0 || me.y >= top || me.y + p.t <= s.me.y) continue
-        if (was.y >= top - 0.05 && me.rise <= 0) { me.y = top; me.rise = 0; me.onGround = true }
+        if (was.y >= top - 0.05 && me.rise <= 0) { me.y = top; land(it) }
         else if (was.y + p.t <= s.me.y + 0.05 && me.rise > 0) { me.y = s.me.y - p.t; me.rise = 0 }
         else me.x += me.x < s.me.x ? -dx : dx
       } else {
         if (kit.view === '3d') {
           const top = s.me.height + q.t
           if (me.height >= top || me.height + p.t <= s.me.height) continue
-          if (was.height >= top - 0.05 && kind.about.falls && overlap(box(it), box(s))) { me.height = top; me.rise = Math.max(0, me.rise); me.onGround = true; continue }
+          if (was.height >= top - 0.05 && kind.about.falls && overlap(box(it), box(s))) { me.height = top; land(it); continue }
         }
         const r = Math.min(p.w, p.l) / 2
         let [x, y] = turned(me.x - s.me.x, me.y - s.me.y, -s.me.direction)
@@ -765,8 +1011,10 @@ canvas{touch-action:none;display:block}
     switch (v.op) {
       case 'down': return down.has(w.key)
       case 'chance': return Math.random() * 100 < value(w.percent, cast)
-      case 'compare': { const [a, b] = [value(w.a, cast), value(w.b, cast)]; const same = Math.abs(a - b) < 1e-6; return w.sign === '=' ? same : !same && (w.sign === '>' ? a > b : a < b) }
-      default: return !!act(v, cast)
+      case 'compare': return than(value(w.a, cast), w.sign, value(w.b, cast))
+      case 'same': return alike(any(w.a, cast), any(w.b, cast))
+      case 'truth': return w.is === 'yes'
+      default: return kept(v) ? as('ask', held(v, cast)) : !!act(v, cast)
     }
   }
   /** Whether a check is true, and who made it true. */
@@ -782,14 +1030,27 @@ canvas{touch-action:none;display:block}
     if (mine.length) return mine.includes(cast[0]) ? cast[0] : nearest(cast[0], mine)
     return (cast[0] ? nearest(cast[0], those(key)) : those(key)[0]) ?? cast.find((i) => i.kind.key === key) ?? nobody(key)
   }
+  /** Whether a block reads a variable: `g.score`, or `v.health` of somebody. */
+  const kept = (b) => /^[gv]\./.test(b.op)
+  function held(b, cast) {
+    const [kind, name] = b.op.split('.')
+    return kind === 'g' ? vars[name] : theOne(b.with?.who, cast).me.vars[name]
+  }
+  /** Whatever is in a slot that takes anything: a number, words, or yes and no. */
+  function any(v, cast) {
+    if (!v || typeof v !== 'object') return v ?? ''
+    if (kept(v)) { glowing.add(v.id); return held(v, cast) ?? '' }
+    if (v.op === 'join') { glowing.add(v.id); return as('words', tidy(any(v.with?.a, cast)) + tidy(any(v.with?.b, cast))) }
+    const [key, id] = v.op.split('.')
+    const kind = tools.get(v.op)?.kind ?? (id && kinds.get(key)?.about.blocks.find((m) => m.id === id)?.kind)
+    return ASKS.has(v.op) || kind === 'ask' ? check(v, cast).yes : value(v, cast)
+  }
   /** The number in a slot. */
   function value(v, cast) {
     if (!v || typeof v !== 'object') return num(v)
     glowing.add(v.id)
     const w = v.with ?? {}
-    const [kind, name] = v.op.split('.')
-    if (kind === 'g' && name) return num(vars[name])
-    if (kind === 'v' && name) return num(theOne(w.who, cast).me.vars[name])
+    if (kept(v)) return num(held(v, cast))
     switch (v.op) {
       case 'sum': { const [a, b] = [value(w.a, cast), value(w.b, cast)]; return num(w.sign === '-' ? a - b : w.sign === '*' ? a * b : w.sign === '/' ? (b ? a / b : 0) : a + b) }
       case 'random': return between(value(w.a, cast), value(w.b, cast))
@@ -837,7 +1098,15 @@ canvas{touch-action:none;display:block}
         if (tool.kind === 'ask' && typeof out !== 'boolean') throw new Error('It must give back true or false.')
         return out
       }
-      if (b.op === 'say') return each(w.who, (it) => it.me.say(w.text))
+      if (b.op === 'say') return each(w.who, (it, cast) => it.me.say(any(w.text, cast)))
+      if (['set', 'setwords', 'setask', 'change'].includes(b.op)) {
+        const m = known(w.var)
+        if (!m || m.steps) return 0
+        const put = (on, cast) => { on[m.name] = b.op === 'change' ? num(on[m.name]) + value(w.by, cast) : as(m.type ?? 'number', b.op === 'setask' ? check(w.to, cast).yes : any(w.to, cast)) }
+        if (m.part === 'game') put(vars, cast)
+        else each(m.part, (it, cast) => put(it.me.vars, cast))
+        return 0
+      }
       if (b.op === 'effect' || b.op === 'check') return notes.get(`${b.op}|${String(w.text ?? '').trim()}`)?.(world(b, cast)) ?? false
       const [key, id] = b.op.split('.')
       if (!id || !kinds.has(key)) return false
@@ -855,7 +1124,8 @@ canvas{touch-action:none;display:block}
   /** Puts right any number that isn't one. */
   function sane(b) {
     for (const it of all) if (!mend(it, it.was)) trouble(`It gave ${it.kind.name} a place, speed or size that isn't a number.`, '', b.id)
-    for (const m of memory) for (const [v, who] of m.part === 'game' ? [[vars, 'the game']] : those(m.part).map((i) => [i.me.vars, i.kind.name])) {
+    for (const m of memory) if (!m.steps) for (const [v, who] of m.part === 'game' ? [[vars, 'the game']] : those(m.part).map((i) => [i.me.vars, i.kind.name])) {
+      if (m.type && m.type !== 'number') { v[m.name] = as(m.type, v[m.name]); continue }
       if (typeof v[m.name] === 'number' ? Number.isFinite(v[m.name]) : v[m.name] !== undefined && typeof v[m.name] !== 'object') continue
       trouble(`${m.label} of ${who} stopped being a number.`, '', b.id)
       v[m.name] = m.start
@@ -944,7 +1214,7 @@ canvas{touch-action:none;display:block}
           for (const h of heads('trick', (t) => t.trick === w.trick).slice(0, 1)) { glowing.add(h.id); yield* run(list(h), cast, deep + 1) }
           break
         }
-        case 'show': news = { text: tidy(w.text).slice(0, 120), until: clock + 2 }; break
+        case 'show': news = { text: tidy(any(w.text, cast)).slice(0, 120), until: clock + 2 }; break
         case 'win': end(true, 'You win!'); break
         case 'lose': end(false, 'Game over'); break
         default: act(b, cast)
@@ -1236,7 +1506,7 @@ canvas{touch-action:none;display:block}
     tryEnds = clock + 1.6
     const tool = tools.get(block.op)
     const [key, move] = block.op.split('.')
-    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show'].includes(block.op) ? 'do' : '')
+    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show', 'set', 'setwords', 'setask', 'change'].includes(block.op) ? 'do' : '')
     if (kind !== 'do') return
     thread(block, cast, (function* () { for (let n = often || tool?.again || kinds.get(key)?.about.blocks.find((b) => b.id === move)?.held ? HELD_TRIES : 1; n > 0; n--) { yield* run([block], cast); yield } })())
   }
@@ -1260,7 +1530,7 @@ canvas{touch-action:none;display:block}
           mode = 'trying'
           for (const k of kinds.values()) if (!those(k.key).length) join(k.key, { x: 3, y: 0 })
           // Something to undo first, so "stop" and "show" have work to do.
-          if (stirred) for (const it of all) { Object.assign(it.me, { speed: 5, rise: 4, size: 2, glow: '#ff0000', visible: false }); it.me.x += 2; for (const k in it.me.vars) it.me.vars[k] += 3 }
+          if (stirred) for (const it of all) { Object.assign(it.me, { speed: 5, rise: 4, size: 2, glow: '#ff0000', visible: false }); it.me.x += 2; for (const k in it.me.vars) if (typeof it.me.vars[k] === 'number') it.me.vars[k] += 3 }
           hush = 0
         }
         /** All that happens in a while, step by step, since a shake ends where it began. */
@@ -1293,7 +1563,7 @@ canvas{touch-action:none;display:block}
     const problem = (t) => { if (wrong.length < 8 && !wrong.includes(t)) wrong.push(t) }
     quiet = true
     const size = kind.about.size
-    const fresh = () => { const it = spawn(kind, { x: 0, y: 0, direction: kit.view === 'side' ? 90 : 0 }); all.push(it); it.me.onGround = true; return it }
+    const fresh = () => { const it = spawn(kind, { x: 0, y: 0, direction: kit.view === 'side' ? 90 : 0 }); all.push(it); it.me.onGround = true; if (kit.view !== '3d') art.looks(it); return it } // Drawn once first, as it is in a game.
     const live = (it, ticks, each) => {
       for (let i = 0; i < ticks; i++) {
         clock += STEP
@@ -1357,7 +1627,7 @@ canvas{touch-action:none;display:block}
 
   // ---- the clock ----
 
-  const tally = () => memory.filter((m) => m.used).map((m) => [m.part === 'game' ? m.label : `${m.of}’s ${m.label}`, m.part === 'game' ? vars[m.name] : those(m.part)[0]?.me.vars[m.name]]).filter(([, v]) => typeof v === 'number')
+  const tally = () => memory.filter((m) => m.used).map((m) => [m.part === 'game' ? m.label : `${m.of}’s ${m.label}`, m.part === 'game' ? vars[m.name] : those(m.part)[0]?.me.vars[m.name]]).filter(([, v]) => v !== undefined)
   let before = performance.now()
   let spoke = 0
   function frame(now) {
@@ -1396,7 +1666,10 @@ canvas{touch-action:none;display:block}
     const places = JSON.stringify([play.places, play.looks, memory]) !== JSON.stringify([next.places, next.looks, m.memory ?? memory])
     play = next
     await understand(m)
-    for (const m of memory) for (const v of m.part === 'game' ? [vars] : those(m.part).map((i) => i.me.vars)) v[m.name] ??= m.start
+    for (const m of memory) {
+      if (m.part === 'game') equip(vars, m)
+      else for (const i of those(m.part)) equip(i.me.vars, m, i)
+    }
     if (mode === 'still' || mode === 'trying') { if (places || mode === 'trying') still(); return }
     if (mode !== 'playing') return
     const now = new Map()
@@ -1459,6 +1732,12 @@ canvas{touch-action:none;display:block}
       else if (m.maker === 'still') still()
       else if (m.maker === 'try') tryOut(m.block)
       else if (m.maker === 'look') { if (view.part !== m.part) { view.pan = { x: 0, y: 0 }; view.zoom = 1 } view.part = m.part; view.place = m.place ?? '' }
+      else if (m.maker === 'watch') {
+        // By a timer, since a game that's out of sight, as on a phone, isn't drawn.
+        clearInterval(watching?.timer)
+        watching = m.on ? { draft: m.draft, timer: setInterval(report, 150) } : null
+        if (watching) report()
+      }
       else if (m.maker === 'zoom') view.zoom = clamp(view.zoom * m.by, 0.3, 4)
     } catch (err) { trouble(err.message, m.part?.key ?? '') }
   }

@@ -115,6 +115,9 @@ This is the guided way, called lessons. For the hands-off way, read [MAKER.md](M
 | `crates/core/src/maker.rs`, `crates/server/src/maker.rs` | Maker: what a valid part and valid blocks are, and making parts and blocks, saving and helping |
 | `crates/core/src/tools.rs` | Maker: the rules that keep a made block small, general and free of logic |
 | `crates/server/src/kits/` | Maker's ready-made kits and hand-written blocks. The AI is shown them as examples |
+| `app/kits/` | The kits the AI builds games from. `core.js` has what they share. `app/test/` checks them |
+| `skills/kits.md`, `kit-picker.md` | A guide to each kit, and how to choose which guides the builder gets |
+| `crates/server/src/library.rs` | Reads the guides, checks a build's use of kits, and records which were used and what was missing |
 | `app/kits/maker.js` | Maker's engine. It runs the blocks and holds the parts together |
 | `app/src/maker/` | Maker's screens. `blocks.json` lists every built-in block, for the app, the server and the tests |
 | `crates/server/src/run.rs`, `run.html` | The sandbox page and its security policy. The script in `run.html` goes in front of every project |
@@ -173,7 +176,12 @@ Then open http://127.0.0.1:8787. Demo logins: mentor `mentor` / `demo-mentor`, c
 - **Playwright** is pinned to 1.63.0 to match one machine's installed browser. Elsewhere, run `npx playwright install chromium` once.
 - **`Client::from_env()` succeeds without a key.** `Claude::ready()` checks properly at startup.
 - **Libraries for projects** are listed in `app/scripts/libs.mjs`, which turns each into one file in `app/lib` and writes the names to `imports.json`. To add one: install it, add it there, tell the builder in `skills/builder.md`, and add a project to `sandbox.spec.ts`. Phaser stays on version 3, because the AI knows it better than 4.
-- **`app/kits/first-person.js` is ours.** A first-person game is mostly fiddly code that goes wrong in the same places: walls, taking the mouse, touch. Another kind of project that keeps going wrong could get a kit too.
+- **The kits in `app/kits` exist to save the AI work.** Never show or name them to a child. Lines that import one are hidden from the code they watch being written. The game's own file still makes the decisions the lesson is about.
+  - Each kit can be used five ways, from least to most work: a preset, settings, swapping a part, hooks, or building from its pieces. A kart and a hoverboat are the same kit with other numbers.
+  - The builder always sees one line about each kit. A small model picks which full guides it also gets, and it keeps those for kits the game already uses. Both are cached, so they cost little after the first time.
+  - To add one: write it in `app/kits` with a `SPEC` like the others and add its guide to `skills/kits.md`. The tests then try its presets and settings, compare the guide with the code, and run the example in a browser. Add its own rules to `app/test/kits-rules.test.mjs`.
+  - **Never take away or rename anything a kit offers,** because saved games use the newest kit.
+  - In Maker, a thing can have a feel (`moves`, such as `hoverboat`) and a ready-made body (`rig`). Blocks can go round walls, look, and throw. The AI chooses these, so the child's screen has nothing new. The engine is bundled into one file by `libs.mjs`, so it still opens in one download.
 - **Python in the page:** the `pyodide` npm package loaded in about 2 seconds under Node here and is about 13 MB. It has no extra packages such as numpy.
 - **A Maker part must do nothing by itself.** The engine tests that before a child gets it. Without it the AI makes a kart that drives itself, and there's nothing left to do.
 - **A Maker part keeps the names of its moves for good,** because the child's blocks may use them. A new version that drops one is turned down.

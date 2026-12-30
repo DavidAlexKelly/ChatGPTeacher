@@ -55,6 +55,8 @@ pub struct BuildJob {
     pub keep: Vec<(String, String)>,
     /// What went wrong with `html`, when it's a failed try.
     pub errors: Vec<String>,
+    /// The ready-made systems to give it the guides for.
+    pub kits: Vec<String>,
 }
 
 /// Maker: which parts would this game need?
@@ -197,6 +199,11 @@ pub trait Model: Send + Sync {
     async fn check(&self, job: &TeachJob, lesson: &Lesson, m: &Meter) -> AiResult<Verdict>;
     /// `Some(reason)` when a mentor should know about this text.
     async fn concern(&self, text: &str, m: &Meter) -> AiResult<Option<String>>;
+    /// Which ready-made systems would save the builder work on this piece. It
+    /// only saves money, so none is always a fine answer.
+    async fn pick_kits(&self, _job: &BuildJob, _m: &Meter) -> AiResult<Vec<String>> {
+        Ok(vec![])
+    }
     /// The builder's raw text. `on_text` gets each piece as it's written.
     async fn build(
         &self,

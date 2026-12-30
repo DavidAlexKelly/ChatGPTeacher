@@ -27,7 +27,7 @@ use axum::{
 use club_core::{
     course::Experience,
     maker::{self, About, Kit, KitPart, Known, Made, New, Order, Play, Spot, View},
-    tools::{Around, FEATURE_TOOLS, MAX_TOOLS, START_TOOLS, Tool, Toolkit},
+    tools::{Around, FEATURE_TOOLS, MAX_TOOLS, Memo, START_TOOLS, Tool, Toolkit},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -698,10 +698,28 @@ async fn forget(
             .optional()?
             .ok_or_else(|| ApiError::missing("block"))?;
         kids_make(c, kid, make).map_err(|_| ApiError::missing("block"))?;
-        if play_of(c, make)?.0.uses(&format!("t{id}")) {
+        let play = play_of(c, make)?.0;
+        if play.uses(&format!("t{id}")) {
             return Err(ApiError::bad(
                 "You're using that one. Take it out of your blocks first.",
             ));
+        }
+        // What it keeps goes with it, unless another block keeps the same.
+        let (it, rest): (Vec<_>, Vec<_>) = tools(c, make)?.into_iter().partition(|t| t.id == id);
+        let kept = |m: &Memo| {
+            rest.iter()
+                .flat_map(|t| &t.tool.remembers)
+                .any(|r| r.name == m.name && (r.of == "game") == (m.of == "game"))
+        };
+        if let Some(m) = it
+            .iter()
+            .flat_map(|t| &t.tool.remembers)
+            .find(|m| !kept(m) && play.counts_on(m))
+        {
+            return Err(ApiError::bad(format!(
+                "It keeps track of {}, which you're using. Take that out of your blocks and variables first.",
+                m.label
+            )));
         }
         c.execute("DELETE FROM tools WHERE id=?1", [id])?;
         Ok(())
@@ -799,7 +817,7 @@ fn finish(c: &Connection, make: i64, mut f: Feature) -> Api<()> {
 
 /// One try at the blocks for a feature.
 async fn make_blocks(app: &App, kid: i64, id: i64) -> Api<()> {
-    let Some((job, f, have, names)) = app.db.tx(|c| {
+    let Some((job, f, have, names, taken)) = app.db.tx(|c| {
         let Some(f) = features(c, id)?.into_iter().find(|f| f.status == "waiting") else {
             return Ok(None);
         };
@@ -843,13 +861,21 @@ async fn make_blocks(app: &App, kid: i64, id: i64) -> Api<()> {
                 format!("{of}: vars.{} ({}), starts at {}", m.name, m.label, m.start)
             });
         }
+        let play = play_of(c, id)?.0;
+        let part = |key: &str| {
+            all.iter()
+                .find(|p| p.key() == key)
+                .map_or("thing".into(), |p| p.wish.name.clone())
+        };
+        let mut memory: Vec<String> = memory.into_values().collect();
+        memory.extend(play.variables_for_code(&part));
         let job = BlocksJob {
             idea: make.idea.clone(),
             age: make.age,
             view: make.kit.as_ref().map_or(View::Top, |k| k.view),
             parts: names.iter().cloned().zip(abouts).collect(),
             have: have.clone(),
-            memory: memory.into_values().collect(),
+            memory,
             game: in_words(c, id)?.0,
             wanted: match mending {
                 Some(t) => Wanted::Mend(t.tool.clone(), t.error.clone()),
@@ -858,7 +884,7 @@ async fn make_blocks(app: &App, kid: i64, id: i64) -> Api<()> {
             },
             failed: f.draft.clone().map(|d| (d, f.errors.clone())),
         };
-        Ok(Some((job, f, have, names)))
+        Ok(Some((job, f, have, names, play.taken())))
     })?
     else {
         return Ok(());
@@ -878,6 +904,7 @@ async fn make_blocks(app: &App, kid: i64, id: i64) -> Api<()> {
             let around = Around {
                 things: &names,
                 have: &have,
+                taken: &taken,
             };
             let most = if f.who == "start" {
                 START_TOOLS

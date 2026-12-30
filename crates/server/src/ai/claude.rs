@@ -3,7 +3,8 @@ use anthropic::{
     CallError, Client,
     types::{
         beta::messages::{
-            self as beta, BetaCacheControl, BetaContentBlockParam, BetaFallbacksParam,
+            self as beta, BetaCacheControl, BetaCacheControlEphemeral,
+            BetaCacheControlEphemeralTtl, BetaContentBlockParam, BetaFallbacksParam,
             BetaMessageParam, BetaTextBlockParam, BetaUsage,
         },
         messages::{self as ga, MessageParam},
@@ -26,6 +27,7 @@ const MAX_PART_TOKENS: i64 = 48_000;
 pub struct Claude {
     client: Client,
     skills: Skills,
+    kits: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -33,6 +35,11 @@ struct CheckOut {
     ok: bool,
     /// Empty when ok.
     reason: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct PickOut {
+    /// Names from the list. Empty when none is needed.
+    kits: Vec<String>,
 }
 #[derive(Deserialize, JsonSchema)]
 struct ConcernOut {
@@ -57,7 +64,17 @@ fn used(model: &str, u: &BetaUsage) -> Used {
 
 impl Claude {
     pub fn new(client: Client, skills: Skills) -> Self {
-        Claude { client, skills }
+        Claude {
+            client,
+            skills,
+            kits: true,
+        }
+    }
+
+    /// Builds everything from nothing, to compare what it costs.
+    pub fn without_kits(mut self) -> Self {
+        self.kits = false;
+        self
     }
 
     /// Asks the API whether these credentials can use both models. It's free
@@ -79,7 +96,7 @@ impl Claude {
 
     fn big(
         &self,
-        system: String,
+        system: impl Into<beta::MessageCreateSystem>,
         messages: Vec<BetaMessageParam>,
         max_tokens: i64,
     ) -> beta::MessageCreateParams {
@@ -92,7 +109,12 @@ impl Claude {
     }
 
     /// One structured answer from the large model.
-    async fn big_json<T>(&self, system: &str, input: String, m: &Meter) -> AiResult<T>
+    async fn big_json<T>(
+        &self,
+        system: impl Into<beta::MessageCreateSystem>,
+        input: String,
+        m: &Meter,
+    ) -> AiResult<T>
     where
         T: DeserializeOwned + JsonSchema + Send + 'static,
     {
@@ -101,7 +123,7 @@ impl Claude {
             .client
             .beta()
             .messages()
-            .parse::<T>(self.big(system.into(), messages, MAX_TOKENS))
+            .parse::<T>(self.big(system, messages, MAX_TOKENS))
             .await
             .map_err(failed)?;
         m.add(used(MAIN_MODEL, &reply.message.usage));
@@ -117,7 +139,7 @@ impl Claude {
     /// A long answer, bit by bit so it can't time out.
     async fn long_text(
         &self,
-        system: String,
+        system: Vec<BetaTextBlockParam>,
         input: String,
         max_tokens: i64,
         on_text: &(dyn Fn(&str) + Send + Sync),
@@ -175,6 +197,14 @@ impl Claude {
         }
         reply.parsed_output.map_err(failed)
     }
+}
+
+/// Instructions that are the same for everyone, kept ready for an hour. A club
+/// has gaps of more than the usual five minutes between one piece and the next.
+fn kept(text: String) -> BetaTextBlockParam {
+    BetaTextBlockParam::new(text).cache_control(BetaCacheControl::from(
+        BetaCacheControlEphemeral::new().ttl(BetaCacheControlEphemeralTtl::OneHour),
+    ))
 }
 
 /// What the builder is given.
@@ -454,20 +484,52 @@ impl Model for Claude {
         Ok(out.concern.then_some(out.reason))
     }
 
+    async fn pick_kits(&self, job: &BuildJob, m: &Meter) -> AiResult<Vec<String>> {
+        let library = self.skills.library();
+        let system = format!(
+            "{}\n\n<all_kits>\n{}\n</all_kits>",
+            self.skills.text("kit-picker"),
+            library.list()
+        );
+        let input = format!(
+            "<used_already>{}</used_already>\n<piece>{}</piece>",
+            crate::library::used_in(&job.html).join(", "),
+            esc(&job.instructions)
+        );
+        let out: PickOut = self.small_json(&system, input, m).await?;
+        Ok(library.known(out.kits))
+    }
+
     async fn build(
         &self,
         job: &BuildJob,
         on_text: &(dyn Fn(&str) + Send + Sync),
         m: &Meter,
     ) -> AiResult<String> {
-        self.long_text(
-            self.skills.text("builder").into(),
-            build_request(job),
-            MAX_BUILD_TOKENS,
-            on_text,
-            m,
-        )
-        .await
+        let library = self.skills.library();
+        let mut system = if self.kits {
+            vec![kept(format!(
+                "{}\n\n{}\n\n<all_kits>\n{}\n</all_kits>",
+                self.skills.text("builder"),
+                library.about(),
+                library.list()
+            ))]
+        } else {
+            vec![kept(format!(
+                "{}\n\nThere are no kits today. Write everything yourself.",
+                self.skills.text("builder")
+            ))]
+        };
+        let guides = library.guides(&job.kits);
+        if !guides.is_empty() {
+            // Read again only by another try, soon after.
+            system.push(
+                BetaTextBlockParam::new(format!("<kit_guides>\n{guides}\n</kit_guides>"))
+                    .cache_control(BetaCacheControl::ephemeral()),
+            );
+        }
+        self.long_text(system, build_request(job), MAX_BUILD_TOKENS, on_text, m)
+            .await
     }
 
     async fn check_build(&self, job: &BuildJob, html: &str, m: &Meter) -> AiResult<Verdict> {
@@ -502,8 +564,14 @@ impl Model for Claude {
         for p in crate::kits::examples(job.view) {
             system.push_str(&format!("\n\n<example>\n{}\n</example>", p.trim()));
         }
-        self.long_text(system, part_request(job), MAX_PART_TOKENS, &|_| {}, m)
-            .await
+        self.long_text(
+            vec![kept(system)],
+            part_request(job),
+            MAX_PART_TOKENS,
+            &|_| {},
+            m,
+        )
+        .await
     }
 
     async fn blocks(
@@ -518,7 +586,7 @@ impl Model for Claude {
             self.skills.text("blocks")
         );
         let input = blocks_request(job) + &turned_down(rejected);
-        self.big_json(&system, input, m).await
+        self.big_json(vec![kept(system)], input, m).await
     }
 
     async fn help(&self, job: &HelpJob, rejected: Option<&str>, m: &Meter) -> AiResult<Help> {

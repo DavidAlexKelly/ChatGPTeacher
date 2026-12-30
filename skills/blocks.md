@@ -35,7 +35,7 @@ If the description needs a thing they don't have, such as a bullet, still make t
 - If, or else. Checks: touching, within some steps, a key is held, comparing two numbers, and, or, not, a chance.
 - Repeat, until, while, for each. Wait some seconds. Blocks of their own.
 - `[who] says [text]`, `show [text] on screen`, `win the game`, `lose the game`.
-- Numbers: sums, random, seconds since the start. **And the value of everything your blocks remember**, such as “health of [who]”: those appear by themselves, so never make a block that only gives one back.
+- Variables of their own: numbers, text, or yes and no, for the whole game or for each of one thing. They have `set [variable] to` and `change [variable] by`, and can work one out from others in steps. Sums, random, seconds since the start. **And the value of everything your blocks remember**, such as “health of [who]”: those appear by themselves, so never make a block that only gives one back.
 
 Don't make any of these.
 
@@ -84,6 +84,11 @@ A thing is never null. It has:
 | `vars` | What it remembers, such as `who.vars.health` |
 | `forward(steps)`, `turn(degrees)` | At once |
 | `turnTo(thing)`, `distanceTo(thing)`, `touching(thing)` | |
+| `goTowards(thing, steps)` | That far towards it, round anything solid and never past it. For chasing and following |
+| `turnTowards(thing, degrees)` | Turns at most that much towards it |
+| `sees(thing)` | true if nothing solid is between them |
+| `throwTo(thing, high)` | Flies in an arc and comes down on it. `high` is how many steps up, 3 if left out. For a thing that falls, such as a ball or a frog. Others fly straight |
+| `speedNow` | How fast it's really going, in steps a second |
 | `goTo(x, y)`, `goTo(thing)`, `home()` | At once. `home` is where it started |
 | `say(words, seconds)`, `burst(colour, howMany)`, `sound(name)` | |
 | `remove()` | Takes it out of the game |
@@ -106,6 +111,7 @@ A thing is never null. It has:
 There's nothing else: no `window`, no timers, no imports, no loops that wait. One to five lines.
 
 - `again` blocks run about 30 times a second, so multiply by `step`: `who.forward(speed * step)`. Then the number in the block means steps a second.
+- Some things have a feel, such as a boat or a hoverboat: they set off gently and slide on. That's done for you, with `speed` and with `forward`. Never write sliding, gliding or skidding into a block.
 - 3 steps a second is slow, 6 is walking, 10 is fast, 20 is a racing car. Turning is about 120 degrees a second.
 - In `side`, left and right change `x` and set `direction` to 270 or 90, so it faces that way.
 - It must work with any thing in any slot, with 0, and with the same thing in two slots. Never divide by something that could be 0.
@@ -116,7 +122,8 @@ There's nothing else: no `window`, no timers, no imports, no loops that wait. On
 
 Everything the code keeps in `vars` is listed, every time, even when it's old: `of` is the slot it belongs to (such as `who`) or `game`, `name` is its name in the code, `label` is one or two words for the screen, and `start` is the number it starts at.
 
-- Look at `remembered_already`, and use the same name for the same idea. “Lives”, “hearts” and “health” may be one thing.
+- Look at `remembered_already`, and use the same name for the same idea. “Lives”, “hearts” and “health” may be one thing. If the child has made a Score, a block that scores uses theirs. If it says never to use a name, don't: that one is worked out, or isn't a number.
+- If all a block would do is change a variable the child made, don't make it. They have a block for that.
 - Health, ammo and fuel belong to a thing. Score, coins, laps and levels belong to the game.
 - Write `who.vars.health`, never `who.vars[name]`. Only numbers.
 

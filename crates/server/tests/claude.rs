@@ -42,6 +42,7 @@ fn build_job() -> BuildJob {
         begun: false,
         keep: vec![],
         errors: vec!["x is not defined".into()],
+        kits: vec!["vehicle".into()],
     }
 }
 fn claude(api: &MockHttpClient) -> Claude {
@@ -150,6 +151,45 @@ async fn a_build_is_streamed_with_the_file_and_what_broke() {
     assert_eq!(sent["stream"], true);
     let asked = sent["messages"].to_string();
     assert!(asked.contains("<html>old</html>") && asked.contains("x is not defined"));
+    assert!(asked.contains("make &lt;it&gt; blue"));
+    // What never changes is kept ready for an hour, and the guides for a few minutes.
+    let system = &sent["system"];
+    assert_eq!(system.as_array().unwrap().len(), 2);
+    let (all, guides) = (
+        system[0]["text"].as_str().unwrap(),
+        system[1]["text"].as_str().unwrap(),
+    );
+    assert_eq!(
+        system[0]["cache_control"],
+        serde_json::json!({"type": "ephemeral", "ttl": "1h"})
+    );
+    assert_eq!(system[1]["cache_control"]["type"], "ephemeral");
+    assert!(all.contains("- vehicle: ") && all.contains("How they all work"));
+    assert!(!all.contains("## flight"), "one line each, not the guides");
+    assert!(guides.contains("## vehicle") && !guides.contains("## flight"));
+}
+
+#[tokio::test]
+async fn choosing_kits_is_cheap_and_only_gives_real_ones() {
+    let api = MockHttpClient::new();
+    api.push_message(BetaMessage::mock(
+        r#"{"kits":["vehicle","warp-drive","track"]}"#,
+    ));
+    let got = claude(&api)
+        .pick_kits(
+            &BuildJob {
+                html: "import { a } from 'kits/stage-3d'".into(),
+                ..build_job()
+            },
+            &Meter::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got, ["track", "vehicle"]);
+    let sent = api.last_request().json();
+    assert!(sent["model"].as_str().unwrap().contains("haiku"));
+    let asked = sent["messages"].to_string();
+    assert!(asked.contains("<used_already>stage-3d</used_already>"));
     assert!(asked.contains("make &lt;it&gt; blue"));
 }
 

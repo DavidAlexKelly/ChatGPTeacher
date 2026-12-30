@@ -58,7 +58,7 @@ They're listed in `app/src/maker/blocks.json`, which the app, the server and the
 | When | the game starts, A touches B, key pressed, while key held, key let go, tapped, stops touching, a check becomes true, every few seconds, all the time, a new one is made |
 | If | if A is touching B, if key is held, if a check is true, compare two numbers, if A is near B, or else if, or else, and, or, not, chance |
 | Actions | **the blocks the AI made**, each thing's own moves, say, show on screen, wait, win, lose |
-| Numbers | **what the game remembers**, such as health of [who], and sums, random, seconds since the start |
+| Variables | **what the game remembers**, such as health of [who], set and change, and sums, random, seconds since the start, join |
 | Repeat | a number of times, until, while, for each |
 | My blocks | name a stack and use it as one block |
 
@@ -81,7 +81,20 @@ They're listed in `app/src/maker/blocks.json`, which the app, the server and the
 
 `skills/blocks.md` is where to change how features are split up.
 
-The **Numbers** tab lists what the game remembers. The child can change where each starts and whether it's on screen. **Show as code** shows everything as JavaScript, with what's inside each block they used.
+**Show as code** shows everything as JavaScript, with what's inside each block they used.
+
+### Variables
+
+A child makes a variable from the Variables drawer or tab. It has a name, holds a number, text, or yes or no, and belongs to the whole game or to each of one thing. Its value comes from one of two places:
+
+- **Set by blocks.** It has a start, and blocks change it.
+- **Worked out.** The child lists steps, such as "how many Slime", then "step 1 × Level", then "if … then 14 or else step 2". Each step can use what the steps above it gave, and shows its answer straight away. The last one is the variable's value. It's always up to date, and blocks can only read it. This is modelled on [variable transformations](https://www.palantir.com/docs/foundry/workshop/variable-transformations/) in Palantir's Workshop. Left out are the ones for types a game here doesn't have: dates, places on a map, lists and structs.
+
+The steps are listed in `app/src/maker/steps.json`, which the app and the server both read. There's no random step, because its answer would change each time it was read.
+
+What the AI's blocks keep, such as health, is listed too, under "From your blocks". The child can change where those start and whether they're on screen. The AI is told about the child's variables, so its blocks count with the same ones. It can't use any that are worked out, or that aren't numbers.
+
+A variable that's in use can't be deleted, and one that needs itself is turned down.
 
 ## 5. What else is on the screen
 
@@ -102,13 +115,14 @@ The **Numbers** tab lists what the game remembers. The child can change where ea
 | `app/src/maker/` | The child's screens. `Features.svelte` is where they describe a feature, `BlockTester.svelte` rehearses what comes back |
 | `crates/core/src/maker.rs` | What valid things and games look like |
 | `crates/core/src/tools.rs` | What a valid made block is |
+| `crates/core/src/variables.rs` | What a valid variable is, and how it's told in words. `app/src/maker/variables.ts` has the same rules for the app |
 | `crates/core/src/old.rs` | Opens games from the first version |
 | `crates/server/src/maker.rs` | Kits, saving, making blocks, asking for things, help |
 | `crates/server/src/kits/` | The ready-made kits and hand-written blocks, which are also the examples the AI copies from |
 | `skills/kit.md`, `parts.md`, `blocks.md`, `helper.md`, `maker-checker.md` | Choosing things, making them, making blocks, hints, and checking |
 | Database | `makes`, `parts`, `asks` (features described), `tools` (blocks made), `make_saves`, `talk`, `part_jobs`, and `words`, which only older games use |
 
-**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. If it moved by itself there'd be nothing left to make.
+**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. If it moved by itself there'd be nothing left to make. It can also have a feel, such as a boat's, chosen by the AI. The same "move forward" block then sets off gently and slides on, and goes just as far.
 
 **Blocks** are saved as plain data and the engine reads them directly. That's why they can glow, change while the game plays, and never freeze the app. Only what's inside a made block is code.
 

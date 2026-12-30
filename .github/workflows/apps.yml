@@ -21,7 +21,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build -p club-server
-      - run: npm ci && npm run check && npm run build
+      - run: npm ci && npm run check && npm run build && npm test
         working-directory: app
       - run: npx playwright install --with-deps chromium && npm run e2e
         working-directory: app

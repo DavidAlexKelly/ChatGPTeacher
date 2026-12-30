@@ -10,6 +10,7 @@
   let frame: HTMLIFrameElement
   let on: Engine | null = null
   let open = $state(false)
+  let watched: [boolean, Memory | null] = [false, null]
   const given = new Map<string, string>()
 
   const now = () => ({ memory: $state.snapshot(memory), tools: ready(tools), notes: readyNotes(notes) })
@@ -20,7 +21,7 @@
   $effect(() => {
     const e = engine(frame, (t) => {
       if (t.type === 'hello') e.tell('open', { kit: $state.snapshot(kit), play, ...now(), part, parts: parts.flatMap(give) })
-      else if (t.type === 'open') open = true
+      else if (t.type === 'open') { open = true; if (watched[0]) e.tell('watch', { on: true, draft: watched[1] }) }
       else if (t.type === 'pulse') playing = t.mode === 'playing' || t.mode === 'over'
       else if (t.type === 'stopped') playing = false
       hear?.(t)
@@ -45,6 +46,8 @@
     on?.tell('still')
   }
   export const tryOut = (block: string) => on?.tell('try', { block })
+  /** Starts or stops hearing what variables are worth. `draft` is one being changed. */
+  export const watch = (on_: boolean, draft: Memory | null = null) => { watched = [on_, draft]; if (open) on?.tell('watch', { on: on_, draft }) }
   export const zoom = (by: number) => on?.tell('zoom', { by })
 </script>
 

@@ -3,7 +3,7 @@
   "summary": "A chunky racing kart. Its wheels turn when it moves.",
   "size": { "wide": 2.2, "long": 3.2, "tall": 2 },
   "colours": { "body": "#e5383b", "seat": "#22223b", "wheels": "#2b2d42", "helmet": "#ffd166" },
-  "solid": false, "falls": true, "ground": false, "turns": "spin",
+  "solid": false, "falls": true, "ground": false, "turns": "spin", "moves": "car",
   "blocks": []
 }
 </about>

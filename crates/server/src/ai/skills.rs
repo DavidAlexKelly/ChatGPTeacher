@@ -1,3 +1,4 @@
+use crate::library::Library;
 use std::{collections::HashMap, path::Path};
 
 macro_rules! built_in {
@@ -11,6 +12,8 @@ const BUILT_IN: &[(&str, &str)] = built_in![
     "teacher-format",
     "questions",
     "builder",
+    "kits",
+    "kit-picker",
     "checker",
     "build-checker",
     "safety",
@@ -24,7 +27,7 @@ const BUILT_IN: &[(&str, &str)] = built_in![
 
 /// The AI's instructions, in plain English.
 #[derive(Debug, Clone)]
-pub struct Skills(HashMap<&'static str, String>);
+pub struct Skills(HashMap<&'static str, String>, Library);
 
 impl Skills {
     /// Reads every skill from `dir`, or uses the built-in copies.
@@ -41,11 +44,16 @@ impl Skills {
             };
             map.insert(*name, text.trim().to_string());
         }
-        let skills = Skills(map);
+        let library = Library::read(&map["kits"])?;
+        let skills = Skills(map, library);
         if skills.fallbacks().next().is_none() {
             return Err("fallback.md needs at least one line starting with \"- \"".into());
         }
         Ok(skills)
+    }
+
+    pub fn library(&self) -> &Library {
+        &self.1
     }
 
     pub fn text(&self, name: &str) -> &str {

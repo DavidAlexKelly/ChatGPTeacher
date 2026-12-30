@@ -13,6 +13,7 @@ use crate::{
     ai::{BuildJob, Meter},
     db::{self, Event},
     error::{Api, ApiError},
+    library,
     teacher::{self, ask},
 };
 use axum::http::StatusCode;
@@ -28,6 +29,7 @@ use std::{
 
 const BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
+const PICK_TIMEOUT: Duration = Duration::from_secs(20);
 const TRIES: u32 = 3;
 /// Early builds for one step. A plan that keeps changing shouldn't keep paying.
 const EARLY_TRIES: usize = 2;
@@ -55,6 +57,8 @@ pub struct Built {
     pub summary: String,
     pub idea: String,
     pub html: String,
+    /// A system it had to write because no kit had it.
+    pub gap: String,
 }
 
 /// What's between the first `<tag>` and the last `</tag>`.
@@ -120,6 +124,10 @@ pub fn read_reply(text: &str, current: &str) -> Result<Built, String> {
         summary: summary.into(),
         idea: idea.trim_matches('\n').into(),
         html,
+        gap: section(head, "wrote_myself")
+            .unwrap_or_default()
+            .trim()
+            .into(),
     })
 }
 
@@ -151,7 +159,7 @@ fn check_file(html: &str) -> Result<(), String> {
             }
         }
     }
-    Ok(())
+    library::check(html)
 }
 
 // ---- beginning early ----
@@ -403,8 +411,10 @@ async fn work(app: &App, id: i64) -> Api<i64> {
         .tx(|c| Ok(db::course(c, db::build(c, id)?.course_id)?.0))?;
     app.changed(kid);
     head_start(app, id).await?;
+    // Chosen once, and kept for every try.
+    let mut picked: Option<Vec<String>> = None;
     loop {
-        let (kid, build, job, base) = app.db.tx(|c| {
+        let (kid, build, mut job, base) = app.db.tx(|c| {
             let b = db::build(c, id)?;
             let (kid, course) = db::course(c, b.course_id)?;
             let failed = db::build_html(c, id)?;
@@ -429,6 +439,7 @@ async fn work(app: &App, id: i64) -> Api<i64> {
                 errors: b.errors.clone(),
                 begun: begun.is_some(),
                 keep: begun.map(|e| e.keep).unwrap_or_default(),
+                kits: vec![],
             };
             Ok((kid, b, job, html))
         })?;
@@ -439,6 +450,24 @@ async fn work(app: &App, id: i64) -> Api<i64> {
         app.changed(kid);
 
         let m = Meter::default();
+        let picked = match &mut picked {
+            Some(p) => p,
+            // Finishing touches change what's there already.
+            none if job.begun => none.insert(vec![]),
+            none => {
+                let pick = app.model.pick_kits(&job, &m);
+                let mut names = ask("kit picker", PICK_TIMEOUT, pick)
+                    .await
+                    .unwrap_or_default();
+                names.truncate(library::MOST_PICKED);
+                none.insert(names)
+            }
+        };
+        // It also needs the guides for what the file uses now.
+        let all = library::used_in(&job.html)
+            .into_iter()
+            .chain(picked.clone());
+        job.kits = app.skills.library().known(all);
         let on_text = |t: &str| {
             app.drafts.with(|m| {
                 if let Some(d) = m.get_mut(&id) {
@@ -478,6 +507,10 @@ async fn work(app: &App, id: i64) -> Api<i64> {
                     build.summary = b.summary;
                     build.idea = if b.idea.is_empty() { job.core } else { b.idea };
                     build.status = "checking".into();
+                    let had = library::used_in(&base);
+                    let mut new = library::used_in(&b.html);
+                    new.retain(|k| !had.contains(k));
+                    library::note(c, &new, &b.gap)?;
                     db::save_build(c, &build, Some(&b.html))
                 })?;
                 return Ok(kid);

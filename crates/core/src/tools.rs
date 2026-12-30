@@ -131,6 +131,9 @@ pub struct Around<'a> {
     pub things: &'a [&'a str],
     /// What the blocks they have say, by id.
     pub have: &'a [(String, String)],
+    /// Names in vars that the child's own variables have, which aren't for
+    /// blocks to change.
+    pub taken: &'a [String],
 }
 
 impl Tool {
@@ -185,6 +188,12 @@ impl Tool {
         }
         stays_inside(&self.code)?;
         for m in &self.remembers {
+            if around.taken.contains(&m.name) {
+                return no(format!(
+                    "vars.{} is a variable the child made, and code can't change it. Use another name.",
+                    m.name
+                ));
+            }
             if !is_id(&m.name) || m.label.trim().is_empty() || m.label.chars().count() > 24 {
                 return no("something in remembers needs a name like coinsLeft and a short label.");
             }

@@ -7,6 +7,7 @@ use crate::{
     RuleError,
     text::word_count,
     tools::{Takes, Tool},
+    variables::Variable,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -240,6 +241,10 @@ pub struct About {
     pub ground: bool,
     #[serde(default = "spins")]
     pub turns: Turns,
+    /// How it feels when it's moved, such as "boat". Empty moves exactly as
+    /// it's told. The engine knows them as `FEELS`, in app/kits/vehicle.js.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub moves: String,
     #[serde(default)]
     pub blocks: Vec<PartBlock>,
 }
@@ -260,6 +265,20 @@ pub(crate) fn slots(says: &str) -> Vec<&str> {
         .filter_map(|s| s.split_once(']').map(|(n, _)| n))
         .collect()
 }
+
+/// The ways a part can feel when it's moved. The same list as `FEELS` in
+/// app/kits/vehicle.js.
+pub const FEELS: &[&str] = &[
+    "car",
+    "drift",
+    "truck",
+    "hoverboat",
+    "boat",
+    "sled",
+    "floaty",
+    "heavy",
+    "bouncy",
+];
 
 /// Words that mean a block decides when, or keeps the score. That's the
 /// child's job.
@@ -289,6 +308,12 @@ impl About {
                 .any(|(n, c)| n.is_empty() || n.len() > 20 || !is_colour(c))
         {
             return no("Give at most 6 colours, each like #e5383b.");
+        }
+        if !self.moves.is_empty() && !FEELS.contains(&self.moves.as_str()) {
+            return no(format!(
+                "\"moves\" must be one of {}, or left out.",
+                FEELS.join(", ")
+            ));
         }
         if self.blocks.len() > GROWN_BLOCKS {
             return no(format!("Keep a part to {GROWN_BLOCKS} moves."));
@@ -610,6 +635,9 @@ pub struct Play {
     /// `game.score`.
     #[serde(default)]
     pub memory: BTreeMap<String, Setting>,
+    /// The variables the child made.
+    #[serde(default)]
+    pub variables: Vec<Variable>,
     /// Ideas they've ticked off.
     #[serde(default)]
     pub done: Vec<usize>,
@@ -665,6 +693,17 @@ fn is_made(op: &str) -> bool {
         Some((p, id)) => p.strip_prefix('p').is_some_and(number) && is_id(id),
         None => op.strip_prefix('t').is_some_and(number),
     }
+}
+
+/// What the child typed into a block. The rest of its words were picked.
+fn typed(b: &Block) -> Vec<&str> {
+    let mut out = vec![b.text()];
+    for (slot, i) in ours().get(&b.op).iter().flat_map(|o| &o.inputs) {
+        if i["type"] == "any" {
+            out.push(b.word(slot).trim());
+        }
+    }
+    out
 }
 
 fn each<'a>(b: &'a Block, f: &mut dyn FnMut(&'a Block)) {
@@ -754,7 +793,7 @@ impl Play {
         {
             return no("That isn't a colour.");
         }
-        Ok(())
+        self.check_variables()
     }
 
     /// Everything the child typed.
@@ -762,10 +801,16 @@ impl Play {
         self.tricks
             .iter()
             .map(|n| n.name.trim())
-            .chain(self.all().iter().map(|b| b.text()))
+            .chain(self.all().iter().flat_map(|b| typed(b)))
+            .chain(self.variable_texts().map(str::trim))
             .filter(|t| !t.is_empty())
             .map(String::from)
             .collect()
+    }
+
+    /// The variables that blocks set or change, by key.
+    pub(crate) fn set_by_blocks(&self) -> impl Iterator<Item = &str> {
+        self.all().into_iter().map(|b| b.word("var"))
     }
 
     /// Which blocks are on the board, by op.
@@ -797,11 +842,19 @@ impl Play {
         self.board.retain(|s| !s.blocks.is_empty());
     }
 
-    /// Takes a part out, with its own moves. Other blocks about it stay, for
+    /// Takes a part out, with its own moves and variables. Other blocks about it stay, for
     /// the child to change.
     pub fn forget(&mut self, key: &str) {
         let own = format!("{key}.");
-        self.prune(&|op| !op.starts_with(&own));
+        // A block that reads one of its variables has nothing left to read.
+        let gone: Vec<String> = self
+            .variables
+            .iter()
+            .filter(|v| v.of == key)
+            .map(|v| format!("v.{}", v.id))
+            .collect();
+        self.prune(&|op| !op.starts_with(&own) && !gone.iter().any(|g| g == op));
+        self.variables.retain(|v| v.of != key);
         self.places.retain(|p| p.part != key);
         self.placed.remove(key);
         self.looks.remove(key);
@@ -828,14 +881,20 @@ impl Play {
             ("chance", &["chance", "random"]),
             ("functions", &["trick"]),
         ];
-        let used: BTreeSet<&str> = self.all().iter().map(|b| b.op.as_str()).collect();
+        let used: BTreeSet<&str> = self
+            .all()
+            .iter()
+            .map(|b| b.op.as_str())
+            .chain(self.variables.iter().flat_map(Variable::like_blocks))
+            .collect();
         let mut out: Vec<_> = IDEAS
             .iter()
             .filter(|(_, ops)| ops.iter().any(|o| used.contains(o)))
             .map(|(name, _)| *name)
             .collect();
         let keeps = |t: &Made| used.contains(t.op.as_str()) && !t.tool.remembers.is_empty();
-        if tools.iter().any(keeps)
+        if !self.variables.is_empty()
+            || tools.iter().any(keeps)
             || used
                 .iter()
                 .any(|o| o.starts_with("v.") || o.starts_with("g."))
@@ -857,10 +916,18 @@ impl Play {
         };
         let ask = |b: &Block| self.words(b, parts, tools);
         if let Some(name) = b.op.strip_prefix("g.") {
-            return name.into();
+            return self.call(&format!("game.{name}"), &part);
         }
         if let Some(name) = b.op.strip_prefix("v.") {
-            return format!("{name} of {}", part(b.word("who")));
+            let named = self
+                .variables
+                .iter()
+                .find(|v| v.id == name && v.of != "game");
+            return format!(
+                "{} of {}",
+                named.map_or(name, |v| v.name.trim()),
+                part(b.word("who"))
+            );
         }
         if let Some(t) = tools.iter().find(|t| t.op == b.op) {
             return fill(&t.tool.says, b, &ask, &|slot, w| match t
@@ -891,6 +958,7 @@ impl Play {
             &ask,
             &|slot, w| match o.inputs.get(slot).and_then(|i| i["type"].as_str()) {
                 Some("part") => part(w),
+                Some("var") => self.call(w, &part),
                 Some("key") => w.to_uppercase(),
                 Some("trick") => self
                     .tricks
@@ -931,7 +999,16 @@ impl Play {
 
     /// The child's blocks in plain words.
     pub fn tell(&self, parts: &[Known], tools: &[Made]) -> String {
-        let mut out = String::new();
+        let part = |w: &str| {
+            parts
+                .iter()
+                .find(|p| p.key == w)
+                .map_or("something that's gone".into(), |p| p.name.to_string())
+        };
+        let mut out = self.tell_variables(&part);
+        if !out.is_empty() {
+            out = format!("(variables the child made)\n{out}\n");
+        }
         for s in &self.board {
             let Some(first) = s.blocks.first() else {
                 continue;
