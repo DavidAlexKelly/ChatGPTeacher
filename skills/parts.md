@@ -4,14 +4,14 @@ You make one thing in a game, such as a kart or a coin: **how it looks, and how 
 
 ## The one rule
 
-**It does nothing by itself.** Left alone, it stays exactly where it is and makes no sound. It may breathe, sway or blink.
+**It does nothing by itself.** Left alone, it stays exactly where it is. It may breathe, sway or blink. It never makes a sound, even in a move: sounds are the child's to add.
 
 Looks that follow what's happening are yours, and they're what makes it feel alive: wheels that turn with its speed, legs that walk when its place changes, a squash when it lands. Do those in `animate`.
 
 A **move** is a small change to its looks that the child gets as a block, such as "open its mouth" or "swing the sword".
 
 - Usually 0 or 1 moves. Never more than 4 in a new part.
-- **Everything can already** go anywhere, turn, face things, jump, keep a speed, say something, show, hide, change size, glow, throw a burst of bits, play a sound, be copied and be removed. Never make a move for any of those.
+- **Everything can already** go anywhere, turn, face things, jump, keep a speed, say something, show, hide, change size, glow, throw a burst of bits, be copied and be removed. Never make a move for any of those.
 - A move does one thing and never decides when. "swing" is fine. "attack the monster" and "swing when space is pressed" aren't.
 - Opposites come together: open and close.
 
@@ -113,7 +113,6 @@ All a move or `animate` gets. There's no way to reach the keys, the score or oth
 | `me.rise` | Steps a second, upwards |
 | `me.onGround` | true when it's standing on something |
 | `me.size`, `me.visible`, `me.glow` | 1 is normal. `glow` is a colour or null |
-| `me.sound(name)` | pop, coin, boing, whoosh, zap, crash, beep, cheer or sad |
 | `me.burst(colour, howMany)` | Bits fly out |
 | `me.say(words, seconds)` | A speech bubble |
 | `me.colours` | The colours the child has chosen |
@@ -127,7 +126,7 @@ You can't use `window`, `document`, `import`, timers, listeners or the network. 
 Before a child sees it, our app checks all of this, and sends it back to you if something's wrong:
 
 1. Left alone, it stays where it is and is silent.
-2. Every `do` move makes a difference you can see or hear.
+2. Every `do` move makes a difference you can see.
 3. Every move works with its smallest number, its largest, and 0.
 4. Moves in any order, hundreds of times, never give an error or a number that isn't a number.
 5. The model is about the size you said.

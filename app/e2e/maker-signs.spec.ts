@@ -5,8 +5,8 @@ import { newKid, open } from './helpers'
 
 type Play = { board: object[]; variables: object[] }
 
-test('sums and comparisons do what their menus say, one inside another, in old games too', async ({ browser, request }) => {
-  const kid = await open(browser, 'learner', 'Sig', await newKid(request, 'Sig'))
+test('sums and comparisons do what their menus say, one inside another, in old games too', async ({ browser, request }, { repeatEachIndex: n }) => {
+  const kid = await open(browser, 'learner', `Sig${n || ''}`, await newKid(request, `Sig${n || ''}`))
   await kid.getByRole('button', { name: 'Make it my way' }).click()
   await kid.getByLabel('How old are you?').fill('11')
   await kid.getByText('Never', { exact: true }).click()
@@ -24,7 +24,7 @@ test('sums and comparisons do what their menus say, one inside another, in old g
   const set = (id: string, to: unknown) => ({ id: `s${id}`, op: 'set', with: { var: `game.${id}`, to } })
   const when = (id: string, a: number, sign: string, b: number, then: object) => ({ id: `i${id}`, op: 'if', with: { test: { id: `c${id}`, op: 'compare', with: { a, sign, b } } }, sub: { do: [then] } })
   for (const [minus, times, over, more, less] of [['-', '*', '/', '>', '<'], ['−', '×', '÷', 'is more than', 'is less than']]) {
-    await kid.route('**/api/kid/maker/**', async (route) => {
+    await kid.route('**/api/kid/maker/play/*', async (route) => {
       const r = await route.fetch()
       const j = await r.json().catch(() => null) as { play?: Play } | null
       if (!j?.play) return route.fulfill({ response: r })
@@ -46,6 +46,6 @@ test('sums and comparisons do what their menus say, one inside another, in old g
     await expect(kid.locator('.blocklyWorkspace:not(.blocklyFlyout *) .blocklyBlockCanvas')).toContainText('×')
     await kid.getByRole('button', { name: 'Show as code' }).click()
     await expect(kid.getByText('(45 - 5) * 0.5')).toBeVisible()
-    await kid.unroute('**/api/kid/maker/**')
+    await kid.unroute('**/api/kid/maker/play/*')
   }
 })

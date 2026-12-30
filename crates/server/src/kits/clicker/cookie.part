@@ -36,7 +36,7 @@ export default {
     me.data.squash = Math.max(0, (me.data.squash ?? 0) - seconds * 6)
   },
   blocks: {
-    squash(me) { me.data.squash = 1; me.sound('pop') },
+    squash(me) { me.data.squash = 1 },
   },
 }
 </code>

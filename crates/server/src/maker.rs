@@ -846,7 +846,7 @@ async fn make_blocks(app: &App, kid: i64, id: i64) -> Api<()> {
         });
         let have: Vec<(String, String)> = mine
             .iter()
-            .filter(|t| t.id != f.mend)
+            .filter(|t| t.id != f.mend && !t.tool.only_plays())
             .map(|t| (t.op(), t.tool.says.clone()))
             .chain(moves)
             .collect();

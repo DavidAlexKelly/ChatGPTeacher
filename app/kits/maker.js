@@ -3,6 +3,7 @@
 // the AI writes: the parts (skills/parts.md), and what the child wrote in their
 // blocks (skills/blocks.md). The app outside sends messages in, and hears back.
 // See app/src/maker/Stage.svelte.
+import { SOUNDS, audio } from 'kits/audio'
 import { clear } from 'kits/core'
 import { paths } from 'kits/paths'
 import { rig2d, rig3d } from 'kits/rigs'
@@ -31,50 +32,24 @@ const KEY_SIGNS = { space: '␣', up: '▲', down: '▼', left: '◀', right: '�
 
 // ---- sounds ----
 
-let audio
-const TUNES = {
-  pop: [[500, 0.07, 'sine', 180]], coin: [[990, 0.07, 'square', 990], [1320, 0.2, 'square', 1320]], boing: [[180, 0.25, 'sine', 620]],
-  whoosh: [[900, 0.35, 'noise', 200]], zap: [[1400, 0.18, 'sawtooth', 120]], crash: [[400, 0.45, 'noise', 60]], beep: [[660, 0.12, 'square', 660]],
-  cheer: [[523, 0.12, 'triangle', 523], [659, 0.12, 'triangle', 659], [784, 0.12, 'triangle', 784], [1047, 0.35, 'triangle', 1047]],
-  sad: [[392, 0.2, 'triangle', 370], [330, 0.2, 'triangle', 311], [262, 0.45, 'triangle', 200]],
-}
+// Only the child's own sound block is heard. Anything else that asks for a sound
+// stays quiet: a thing's moves, the blocks the AI made, and winning or losing.
+let speaker
 const heard = new Map()
 function sound(name) {
-  // Five towers falling at once make one crash, not one five times as loud.
-  if (performance.now() - (heard.get(name) ?? -99) < 25) return
-  heard.set(name, performance.now())
-  try {
-    audio ??= new AudioContext()
-    if (audio.state === 'suspended') void audio.resume()
-    let at = audio.currentTime
-    for (const [from, long, shape, to] of TUNES[name] ?? TUNES.pop) {
-      const gain = audio.createGain()
-      gain.gain.setValueAtTime(shape === 'square' ? 0.05 : 0.14, at)
-      gain.gain.exponentialRampToValueAtTime(0.001, at + long)
-      gain.connect(audio.destination)
-      let source
-      if (shape === 'noise') {
-        source = audio.createBufferSource()
-        source.buffer = audio.createBuffer(1, audio.sampleRate * long, audio.sampleRate)
-        const data = source.buffer.getChannelData(0)
-        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-        const filter = audio.createBiquadFilter()
-        filter.frequency.setValueAtTime(from * 3, at)
-        filter.frequency.exponentialRampToValueAtTime(to * 3, at + long)
-        source.connect(filter).connect(gain)
-      } else {
-        source = audio.createOscillator()
-        source.type = shape
-        source.frequency.setValueAtTime(from, at)
-        source.frequency.exponentialRampToValueAtTime(to, at + long)
-        source.connect(gain)
-      }
-      source.start(at)
-      source.stop(at + long)
-      at += long * 0.8
-    }
-  } catch { /* A game without sound is still a game. */ }
+  const notes = SOUNDS[name]
+  if (!notes) return
+  // "While W is held" asks 30 times a second. It starts again when it's half done.
+  const now = performance.now()
+  const long = notes.reduce((n, x) => n + x[2] * 850, 0)
+  if (now - (heard.get(name) ?? -1e9) < clamp(long / 2, 80, 600)) return
+  heard.set(name, now)
+  speaker ??= audio()
+  // Too late is worse than never, if the browser wasn't letting it be heard.
+  speaker.wake()?.then(() => { if (performance.now() - now < 400) speaker.play(name) }, () => {})
 }
+/** Blocks for playing a sound, from before there was one of our own. */
+const PLAYS = /\{\s*game\.sound\(\s*(?:\w+|'\w+'|"\w+")\s*\);?\s*\}\s*$/
 
 // ---- drawing ----
 
@@ -640,7 +615,7 @@ canvas{touch-action:none;display:block}
       /** How fast it's really going, whatever is moving it. */
       get speedNow() { return it.going },
       turn(n) { me.direction += num(n) },
-      sound(n) { it.noise++; if (!quiet) sound(n) },
+      sound() {}, // Older things' moves ask for sounds. Those are the child's to add.
       burst(colour, much) { it.noise++; if (!quiet && !it.gone) art.burst(it, colour, clamp(num(much ?? 24), 1, 60)) },
       say(words, seconds = 2) { it.noise++; it.saying = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
       // The rest is for what the child writes. Parts aren't told about it.
@@ -1098,6 +1073,7 @@ canvas{touch-action:none;display:block}
         if (tool.kind === 'ask' && typeof out !== 'boolean') throw new Error('It must give back true or false.')
         return out
       }
+      if (b.op === 'sound') { hush++; if (!quiet) sound(w.sound); return 0 }
       if (b.op === 'say') return each(w.who, (it, cast) => it.me.say(any(w.text, cast)))
       if (['set', 'setwords', 'setask', 'change'].includes(b.op)) {
         const m = known(w.var)
@@ -1137,6 +1113,7 @@ canvas{touch-action:none;display:block}
     const one = (name) => theOne(keyOf(name), cast).me
     // Blocks say which with a thing. Old words did with its name.
     const kindOf = (what) => (typeof what === 'object' ? whose.get(what)?.kind.key : keyOf(what)) || keyOf('')
+    const plays = (tools.get(b.op)?.f ?? notes.get(`${b.op}|${String(b.with?.text ?? '').trim()}`))?.plays
     const soon = (job) => { if (later.length < MOST_LATER) later.push({ b, ...job }) }
     const game = {
       vars,
@@ -1149,7 +1126,7 @@ canvas{touch-action:none;display:block}
       win: (words = 'You win!') => end(true, tidy(words)),
       lose: (words = 'Game over') => end(false, tidy(words)),
       again() { restart = true },
-      sound(n) { hush++; if (!quiet) sound(n) },
+      sound(n) { if (!plays) return; hush++; if (!quiet) sound(n) },
       message(words, seconds = 2) { hush++; news = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
       follow(who, where = kit.view === '3d' ? 'behind' : 'follow') { const it = whose.get(who); if (it) { hush++; focus = it; how = where } },
       random: between,
@@ -1177,7 +1154,6 @@ canvas{touch-action:none;display:block}
     if (quiet) return
     mode = 'over'
     threads = []
-    sound(won ? 'cheer' : 'sad')
     endCard = Object.assign(document.createElement('div'), { className: 'end' })
     const again = Object.assign(document.createElement('button'), { textContent: 'Play again' })
     again.onclick = () => go()
@@ -1510,7 +1486,7 @@ canvas{touch-action:none;display:block}
     tryEnds = clock + 1.6
     const tool = tools.get(block.op)
     const [key, move] = block.op.split('.')
-    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show', 'set', 'setwords', 'setask', 'change'].includes(block.op) ? 'do' : '')
+    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show', 'sound', 'set', 'setwords', 'setask', 'change'].includes(block.op) ? 'do' : '')
     if (kind !== 'do') return
     thread(block, cast, (function* () { for (let n = often || tool?.again || kinds.get(key)?.about.blocks.find((b) => b.id === move)?.held ? HELD_TRIES : 1; n > 0; n--) { yield* run([block], cast); yield } })())
   }
@@ -1549,7 +1525,7 @@ canvas{touch-action:none;display:block}
         if (tool.kind !== 'do' || wrong[op]) continue
         // It should do something, for something, some of the time.
         const differs = (stirred, pick) => { set(stirred); const before = live(null, 0); set(stirred); return live(block(pick, 'start'), tool.again ? 20 : 1) !== before }
-        if (![0, 1].some((stirred) => some.some((_, pick) => differs(stirred, pick)))) wrong[op] ??= 'It does nothing that anybody could see, hear or count.'
+        if (![0, 1].some((stirred) => some.some((_, pick) => differs(stirred, pick)))) wrong[op] ??= 'It does nothing that anybody could see or count.'
       }
     } finally {
       quiet = false
@@ -1590,7 +1566,7 @@ canvas{touch-action:none;display:block}
       live(it, 45)
       const { x, y, height, speed, direction, rise } = it.me
       if (Math.abs(x) > 0.01 || Math.abs(y) > 0.01 || Math.abs(height) > 0.01 || speed || direction !== (kit.view === 'side' ? 90 : 0) || Math.abs(rise) > 0.01) problem('It moves by itself. A part must stay still until the game moves it.')
-      if (it.noise) problem('It makes sounds or effects by itself. Only moves may do that.')
+      if (it.noise) problem('It makes effects or says things by itself. Only moves may do that.')
       done(it)
     })
     for (const b of kind.about.blocks) {
@@ -1604,11 +1580,13 @@ canvas{touch-action:none;display:block}
           for (const it of [a, c]) { it.me.speed = speed; if (first) { special(it, first.id, {}); live(it, 10) } }
           live(a, 24, () => special(a, b.id, starts))
           live(c, 24)
-          const changed = state(a) !== state(c)
+          // For a moment, as something that blinks may be between two blinks.
+          let changed = false
+          for (let i = 0; i < 12 && !changed; i++) { changed = state(a) !== state(c); live(a, 1); live(c, 1) }
           done(a); done(c)
           return changed
         }
-        if (![[0], [5], ...others.map((o) => [0, o])].some(differs)) problem(`The block "${b.id}" does nothing you can see or hear.`)
+        if (![[0], [5], ...others.map((o) => [0, o])].some(differs)) problem(`The block "${b.id}" does nothing you can see.`)
       })
       for (const pick of ['min', 'max', 'zero']) guard(`The block "${b.id}" with its ${pick} number`, () => {
         const it = fresh()
@@ -1698,8 +1676,9 @@ canvas{touch-action:none;display:block}
       await Promise.all(Object.entries(list).map(async ([key, v]) => { try { next.set(key, await each(v)) } catch (e) { trouble(e.message, '', key) } }))
       return next
     }
-    if (given) tools = await all(given, async (t) => ({ ...t, f: await load(t.code) }))
-    if (old) notes = await all(old, load)
+    const ready = async (code) => { const f = await load(code); return Object.assign((w) => f(w), { plays: PLAYS.test(code) }) }
+    if (given) tools = await all(given, async (t) => ({ ...t, f: await ready(t.code) }))
+    if (old) notes = await all(old, ready)
   }
 
   // One at a time, because learning new code takes a moment.
@@ -1735,6 +1714,7 @@ canvas{touch-action:none;display:block}
       else if (m.maker === 'go') go()
       else if (m.maker === 'still') still()
       else if (m.maker === 'try') tryOut(m.block)
+      else if (m.maker === 'sound') sound(m.name)
       else if (m.maker === 'look') { if (view.part !== m.part) { view.pan = { x: 0, y: 0 }; view.zoom = 1 } view.part = m.part; view.place = m.place ?? '' }
       else if (m.maker === 'watch') {
         // By a timer, since a game that's out of sight, as on a phone, isn't drawn.
