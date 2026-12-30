@@ -10,6 +10,7 @@
   import Editor from './Editor.svelte'
   import { memoryOf, type Told } from './engine'
   import { every } from './every'
+  import { mendSigns } from './signs'
   import Features from './Features.svelte'
   import Helper from './Helper.svelte'
   import Names from './Names.svelte'
@@ -63,6 +64,7 @@
         const d = JSON.parse(localStorage.getItem(DRAFT) ?? 'null')
         if (d?.rev === rev && d.play?.board) { next = { ...blank, ...d.play }; soon() } else localStorage.removeItem(DRAFT)
       } catch { localStorage.removeItem(DRAFT) }
+      mendSigns(next)
       play = next
       loads++
     } catch (e) {
