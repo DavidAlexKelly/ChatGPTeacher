@@ -29,7 +29,7 @@
   })
 
   // Concerns first, then anyone stuck.
-  const weight = (r: OverviewRow) => (r.open_flags ? 2 : r.project?.stuck ? 1 : 0)
+  const weight = (r: OverviewRow) => (r.open_flags ? 2 : r.project?.stuck && !r.game ? 1 : 0)
   let sorted = $derived([...(rows ?? [])].sort((a, b) => weight(b) - weight(a) || a.kid.nickname.localeCompare(b.kid.nickname)))
 
   async function add(e: SubmitEvent) {
@@ -65,12 +65,15 @@
     <h1>Kids</h1>
     {#if rows && !rows.length}<p class="card">No kids yet. Add the first one below and you'll get a login code to give them.</p>{/if}
     <ul class="stack tight">
-      {#each sorted as { kid: k, project: p, open_flags } (k.id)}
+      {#each sorted as { kid: k, project: p, game: g, open_flags } (k.id)}
         <li>
           <button class={['kid', { urgent: open_flags > 0 }]} onclick={() => (open = k.id)}>
             <span class="who"><strong>{k.nickname}</strong><span class="small soft">{k.last_seen ? `Seen ${when(k.last_seen)}` : 'Not logged in yet'}</span></span>
             <span class="what">
-              {#if p}
+              {#if g}
+                <span class="q"><strong>🧩 {g.title}</strong></span>
+                <span class="small soft q">{g.ideas.length ? `Used: ${g.ideas.join(', ')}` : 'No blocks joined yet'}</span>
+              {:else if p}
                 <span class="bar" aria-hidden="true">{#each p.steps as st, i (i)}<i class={st}></i>{/each}</span>
                 <span class="q"><strong>{p.title}</strong></span>
                 <span class="small soft q">{p.finished ? 'Finished' : p.concept ? `Learning: ${p.concept}` : 'Making a plan'}</span>
@@ -78,7 +81,7 @@
             </span>
             <span class="tags">
               {#if open_flags}<span class="tag bad">Talk to them now</span>{:else if k.paused}<span class="tag wait">Paused</span>{/if}
-              {#if p?.stuck}<span class="tag wait">Stuck</span>{/if}
+              {#if p?.stuck && !g}<span class="tag wait">Stuck</span>{/if}
             </span>
           </button>
         </li>

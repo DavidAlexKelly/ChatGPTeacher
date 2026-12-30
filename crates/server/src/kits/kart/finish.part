@@ -1,0 +1,46 @@
+<about>
+{
+  "summary": "An arch over the road. Drive through it to finish.",
+  "size": { "wide": 9.6, "long": 0.8, "tall": 5 },
+  "colours": { "posts": "#22223b", "light": "#ffffff" },
+  "solid": false, "falls": false, "ground": false, "turns": "spin",
+  "blocks": [
+    { "id": "flash", "says": "flash for [seconds] seconds", "kind": "do", "held": false, "inputs": [{ "name": "seconds", "start": 1, "min": 0, "max": 20 }], "tip": "Blinks its banner." }
+  ]
+}
+</about>
+<code>
+export default {
+  look({ THREE, colours, parts, canvas }) {
+    const arch = new THREE.Group()
+    const dark = new THREE.MeshStandardMaterial({ color: colours.posts })
+    for (const x of [-4.5, 4.5]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 4.4, 14), dark)
+      post.position.set(x, 2.2, 0)
+      arch.add(post)
+    }
+    const c = canvas(512, 64)
+    const pen = c.getContext('2d')
+    for (let x = 0; x < 16; x++) for (let y = 0; y < 2; y++) {
+      pen.fillStyle = (x + y) % 2 ? '#111111' : '#ffffff'
+      pen.fillRect(x * 32, y * 32, 32, 32)
+    }
+    const checks = new THREE.CanvasTexture(c)
+    parts.banner = new THREE.MeshStandardMaterial({ map: checks, color: colours.light })
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(9.5, 1.1, 0.35), parts.banner)
+    banner.position.y = 4.4
+    const line = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 0.8), new THREE.MeshStandardMaterial({ map: checks }))
+    line.rotation.x = -Math.PI / 2
+    line.position.y = 0.06
+    arch.add(banner, line)
+    return arch
+  },
+  animate(me, seconds) {
+    me.data.flash = Math.max(0, (me.data.flash ?? 0) - seconds)
+    me.parts.banner.color.set(me.data.flash && Math.floor(me.data.flash * 8) % 2 === 0 ? '#ffd000' : me.colours.light)
+  },
+  blocks: {
+    flash(me, { seconds }) { me.data.flash = seconds; me.sound('beep') },
+  },
+}
+</code>

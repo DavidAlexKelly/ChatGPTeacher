@@ -1,0 +1,36 @@
+<about>
+{
+  "summary": "A little oven with a window that can glow.",
+  "size": { "wide": 3.2, "long": 1, "tall": 3.6 },
+  "colours": { "oven": "#5e6472", "door": "#30343f" },
+  "solid": false, "falls": false, "ground": false, "turns": "never",
+  "blocks": [
+    { "id": "heat", "says": "heat up", "kind": "do", "held": false, "inputs": [], "tip": "The window glows." },
+    { "id": "cool", "says": "cool down", "kind": "do", "held": false, "inputs": [], "tip": "The window goes dark." }
+  ]
+}
+</about>
+<code>
+export default {
+  draw(pen, me, { colours }) {
+    pen.fillStyle = colours.oven
+    pen.beginPath(); pen.roundRect(-78, -165, 156, 160, 26); pen.fill()
+    pen.fillRect(22, -180, 24, 24)
+    for (const x of [-60, 42]) pen.fillRect(x, -8, 18, 8)
+    pen.fillStyle = colours.door
+    pen.beginPath(); pen.roundRect(-58, -112, 116, 84, 16); pen.fill()
+    pen.fillStyle = me.data.hot ? '#ff9f1c' : '#1d1f27'
+    pen.beginPath(); pen.roundRect(-44, -98, 88, 52, 10); pen.fill()
+    if (me.data.hot) {
+      pen.fillStyle = '#ffe066'
+      for (const x of [-28, 0, 28]) { pen.beginPath(); pen.ellipse(x, -56, 9, 16, 0, 0, 7); pen.fill() }
+    }
+    pen.fillStyle = '#ffffff'
+    for (const x of [-46, -20, 6]) { pen.beginPath(); pen.arc(x, -138, 8, 0, 7); pen.fill() }
+  },
+  blocks: {
+    heat(me) { me.data.hot = true; me.sound('whoosh') },
+    cool(me) { me.data.hot = false },
+  },
+}
+</code>

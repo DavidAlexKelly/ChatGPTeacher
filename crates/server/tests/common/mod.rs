@@ -1,12 +1,16 @@
 #![allow(dead_code)]
 use async_trait::async_trait;
 use axum::{Router, body::Body, extract::ConnectInfo, http::Request};
-use club_core::course::Lesson;
+use club_core::{
+    course::Lesson,
+    maker::{Help, Kit},
+    tools::Toolkit,
+};
 use club_server::{
     App,
     ai::{
-        AiError, AiResult, BuildJob, Meter, Model, TeachJob, Used, Verdict, demo::Demo,
-        skills::Skills,
+        AiError, AiResult, BlocksJob, BuildJob, HelpJob, KitJob, Meter, Model, PartJob, TeachJob,
+        Used, Verdict, demo::Demo, skills::Skills,
     },
     auth,
     db::Db,
@@ -35,6 +39,7 @@ pub struct Mood {
     pub reject: usize,
     pub bad_build_check: usize,
     pub slow_ms: u64,
+    pub slow_build_ms: u64,
     /// Lessons to send instead of the script, first one first.
     pub lessons: Vec<Lesson>,
     /// Builder replies to send instead of the script.
@@ -42,6 +47,14 @@ pub struct Mood {
     pub jobs: Vec<TeachJob>,
     pub rejections: Vec<String>,
     pub builds: Vec<BuildJob>,
+    /// The same for Maker: answers to send, and what was asked.
+    pub kits: Vec<Kit>,
+    pub replies: Vec<Help>,
+    pub parts: Vec<PartJob>,
+    pub helps: Vec<HelpJob>,
+    /// Everything asked for, and answers to give instead of the demo's.
+    pub features: Vec<BlocksJob>,
+    pub toolkits: Vec<Toolkit>,
 }
 
 const DEMO: Demo = Demo { slow: false };
@@ -120,9 +133,14 @@ impl Model for Fake {
         on_text: &(dyn Fn(&str) + Send + Sync),
         m: &Meter,
     ) -> AiResult<String> {
-        let next = {
+        let slow = {
             let mut s = self.0.lock().unwrap();
             s.builds.push(job.clone());
+            s.slow_build_ms
+        };
+        tokio::time::sleep(Duration::from_millis(slow)).await;
+        let next = {
+            let mut s = self.0.lock().unwrap();
             (!s.files.is_empty()).then(|| s.files.remove(0))
         };
         match next {
@@ -134,6 +152,70 @@ impl Model for Fake {
         let mut s = self.0.lock().unwrap();
         let ok = s.bad_build_check == 0;
         s.bad_build_check = s.bad_build_check.saturating_sub(1);
+        verdict(ok)
+    }
+    async fn kit(&self, job: &KitJob, why: Option<&str>, m: &Meter) -> AiResult<Kit> {
+        let next = {
+            let mut s = self.0.lock().unwrap();
+            s.rejections.extend(why.map(str::to_string));
+            if s.teacher_down {
+                return down();
+            }
+            (!s.kits.is_empty()).then(|| s.kits.remove(0))
+        };
+        match next {
+            Some(k) => Ok(k),
+            None => DEMO.kit(job, why, m).await,
+        }
+    }
+    async fn part(&self, job: &PartJob, m: &Meter) -> AiResult<String> {
+        let next = {
+            let mut s = self.0.lock().unwrap();
+            s.parts.push(job.clone());
+            (!s.files.is_empty()).then(|| s.files.remove(0))
+        };
+        match next {
+            Some(t) => Ok(t),
+            None => DEMO.part(job, m).await,
+        }
+    }
+    async fn blocks(&self, job: &BlocksJob, why: Option<&str>, m: &Meter) -> AiResult<Toolkit> {
+        let next = {
+            let mut s = self.0.lock().unwrap();
+            s.features.push(job.clone());
+            s.rejections.extend(why.map(str::to_string));
+            if s.teacher_down {
+                return down();
+            }
+            (!s.toolkits.is_empty()).then(|| s.toolkits.remove(0))
+        };
+        match next {
+            Some(w) => Ok(w),
+            None => DEMO.blocks(job, why, m).await,
+        }
+    }
+    async fn help(&self, job: &HelpJob, why: Option<&str>, m: &Meter) -> AiResult<Help> {
+        let next = {
+            let mut s = self.0.lock().unwrap();
+            s.helps.push(job.clone());
+            s.rejections.extend(why.map(str::to_string));
+            if s.teacher_down {
+                return down();
+            }
+            (!s.replies.is_empty()).then(|| s.replies.remove(0))
+        };
+        match next {
+            Some(h) => Ok(h),
+            None => DEMO.help(job, why, m).await,
+        }
+    }
+    async fn check_maker(&self, _: &str, _: u8, _: &str, _: &Meter) -> AiResult<Verdict> {
+        let mut s = self.0.lock().unwrap();
+        if s.checker_down {
+            return down();
+        }
+        let ok = s.reject == 0;
+        s.reject = s.reject.saturating_sub(1);
         verdict(ok)
     }
 }
@@ -270,12 +352,22 @@ impl Club {
             .await;
         self.reply().await
     }
+    /// What the builder was asked for, apart from anything begun early.
+    pub fn asked_for(&self, f: &Fake) -> Vec<BuildJob> {
+        f.get(|m| {
+            m.builds
+                .iter()
+                .filter(|b| b.kind != "early")
+                .cloned()
+                .collect()
+        })
+    }
     /// Plays the part of the child's app: says the waiting build works.
     pub async fn passes(&self) -> Value {
         let v = self
-            .until("a build to test", |c| c["to_check"][0].is_object())
+            .until("a build to test", |c| c["making"]["status"] == "checking")
             .await;
-        let id = v["course"]["to_check"][0]["id"].as_i64().unwrap();
+        let id = v["course"]["making"]["id"].as_i64().unwrap();
         self.k(&format!("/checked/{id}"), json!({"errors": []}))
             .await;
         self.reply().await

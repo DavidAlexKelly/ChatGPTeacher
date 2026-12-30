@@ -1,6 +1,12 @@
 mod common;
 use club_core::course::Lesson;
-use club_server::{App, ai::demo::Demo, ai::skills::Skills, db::Db, seed, teacher};
+use club_server::{
+    App,
+    ai::demo::Demo,
+    ai::skills::Skills,
+    db::{self, Db},
+    seed, teacher,
+};
 use common::{Club, Fake};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -95,7 +101,7 @@ async fn asking_nicely_does_not_build_anything() {
     let r = c.say("just build it please").await;
     assert_eq!(r["type"], "lesson");
     assert!(c.state().await["course"]["making"].is_null());
-    assert_eq!(f.get(|m| m.builds.len()), 0);
+    assert_eq!(c.asked_for(&f).len(), 0);
     let why = f.get(|m| m.rejections.clone());
     assert!(
         why[0].contains("locked") && why[1].contains("haven't answered"),
@@ -150,6 +156,66 @@ async fn a_question_stays_open_while_they_ask_about_something_else() {
 }
 
 #[tokio::test]
+async fn a_childs_own_changes_are_kept_checked_and_built_on() {
+    let (c, f) = club().await;
+    let next = c.first_piece().await;
+    let id = c.state().await["course"]["version"].clone();
+    let html = async |who: &str, path: &str| {
+        let (_, v) = c.call(who, "GET", path, Value::Null).await;
+        v["html"].as_str().unwrap().to_string()
+    };
+    let built = html(&c.kid, &format!("/kid/build/{id}")).await;
+    let swap = |old: &str, part: &str, new: &str| {
+        let at = built.find(old).unwrap() + old.find(part).unwrap();
+        let start = built[..at].encode_utf16().count();
+        json!({"start": start, "end": start + part.encode_utf16().count(), "new": new})
+    };
+    let path = format!("/kid/tweak/{id}");
+    let send = async |changes: Value| {
+        c.call(&c.kid, "POST", &path, json!({ "changes": changes }))
+            .await
+    };
+    let magic = swap("START_MAGIC = 5", "5", "9");
+    let (code, v) = send(json!([magic])).await;
+    assert_eq!((code, &v["course"]["changes"]), (200, &json!([magic])));
+    // The child gets the file as built, to change it again. Everyone else gets it changed.
+    assert_eq!(html(&c.kid, &format!("/kid/build/{id}")).await, built);
+    let seen = html(&c.mentor, &format!("/mentor/builds/{id}")).await;
+    assert!(seen.contains("START_MAGIC = 9"));
+    // Code can't be slipped in, and a refused change leaves the last one.
+    let bad = swap("START_MAGIC = 5", "5", "alert(1)");
+    assert_eq!(send(json!([bad])).await.0, 422);
+    let link = swap(
+        "const POWER = \"fireball\"",
+        "\"fireball\"",
+        "\"https://x.com\"",
+    );
+    assert_eq!(send(json!([link])).await.0, 400);
+    assert_eq!(c.state().await["course"]["changes"], json!([magic]));
+    // The teacher hears about it, and the next piece is built on top of it.
+    let q = c.answer(&next, &["Check that", "Take 1", "Show the"]).await;
+    let told = f.get(|m| m.jobs.last().unwrap().details.clone());
+    assert!(told.contains("START_MAGIC = 9"), "{told}");
+    c.answer(&q, &["3"]).await;
+    let job = f.get(|m| m.builds.last().unwrap().clone());
+    assert!(job.html.contains("START_MAGIC = 9") && job.core.contains("hero ==="));
+    // Not while something is being built.
+    assert_eq!(send(json!([])).await.0, 409);
+}
+
+#[tokio::test]
+async fn worrying_words_in_a_project_count_too() {
+    let (c, _) = club().await;
+    c.first_piece().await;
+    let id = c.state().await["course"]["version"].clone();
+    let body = json!({"changes": [{"start": 0, "end": 1, "new": "\"I want to hurt myself\""}]});
+    let (code, _) = c
+        .call(&c.kid, "POST", &format!("/kid/tweak/{id}"), body)
+        .await;
+    assert_eq!(code, 423);
+}
+
+#[tokio::test]
 async fn a_build_that_breaks_goes_back_then_gives_up() {
     let (c, f) = club().await;
     let q = c.start().await;
@@ -158,9 +224,11 @@ async fn a_build_that_breaks_goes_back_then_gives_up() {
     let mut last = Value::Null;
     for n in 1..=3 {
         let v = c
-            .until("a new try", |p| p["to_check"][0]["tries"] == n - 1)
+            .until("a new try", |p| {
+                p["making"]["status"] == "checking" && p["making"]["tries"] == n - 1
+            })
             .await;
-        last = v["course"]["to_check"][0]["id"].clone();
+        last = v["course"]["making"]["id"].clone();
         assert_eq!(v["course"]["steps"][0]["state"], "understood");
         c.k(
             &format!("/checked/{last}"),
@@ -172,7 +240,7 @@ async fn a_build_that_breaks_goes_back_then_gives_up() {
         p["thinking"] == false && p["making"].is_null()
     })
     .await;
-    let jobs = f.get(|m| m.builds.clone());
+    let jobs = c.asked_for(&f);
     assert_eq!(jobs.len(), 3);
     assert_eq!(jobs[2].errors, ["broken 2"]);
     assert!(
@@ -225,9 +293,9 @@ async fn bad_files_never_reach_the_child() {
     });
     c.answer(&q, &["Fireballs"]).await;
     let v = c
-        .until("a good file", |p| p["to_check"][0].is_object())
+        .until("a good file", |p| p["making"]["status"] == "checking")
         .await;
-    assert_eq!(v["course"]["to_check"][0]["tries"], 2);
+    assert_eq!(v["course"]["making"]["tries"], 2);
     let errors = f.get(|m| {
         m.builds
             .iter()
@@ -515,7 +583,7 @@ async fn a_restart_picks_up_where_it_left_off() {
     let q = c.start().await;
     let q = c.first_idea(&q).await;
     c.answer(&q, &["Ice"]).await;
-    c.until("a build to test", |p| p["to_check"][0].is_object())
+    c.until("a build to test", |p| p["making"]["status"] == "checking")
         .await;
     // As if the server had stopped halfway through writing, and before a reply.
     c.app
@@ -529,9 +597,144 @@ async fn a_restart_picks_up_where_it_left_off() {
     assert_eq!(c.state().await["course"]["thinking"], true);
     teacher::resume(&c.app).unwrap();
     c.until("both", |p| {
-        p["thinking"] == false && p["to_check"][0].is_object()
+        p["thinking"] == false && p["making"]["status"] == "checking"
     })
     .await;
+}
+
+/// Waits for the hidden early build, and gives its number.
+async fn early_build(c: &Club) -> i64 {
+    let v = c
+        .until("an early build", |p| p["to_check"][0].is_object())
+        .await;
+    assert!(v["course"]["making"].is_null());
+    v["course"]["to_check"][0]["id"].as_i64().unwrap()
+}
+async fn status_of(c: &Club, id: i64) -> String {
+    c.app.db.tx(|t| Ok(db::build(t, id)?.status)).unwrap()
+}
+
+#[tokio::test]
+async fn the_next_piece_is_begun_while_they_learn_and_finished_with_their_choices() {
+    let (c, f) = club().await;
+    let q = c.start().await;
+    let early = early_build(&c).await;
+    let job = f.get(|m| m.builds[0].clone());
+    assert_eq!(job.kind, "early");
+    assert!(
+        job.instructions.contains("a knight and wizard game"),
+        "{}",
+        job.instructions
+    );
+    // It's test-run, but it isn't theirs yet, whatever they ask for.
+    c.k(&format!("/checked/{early}"), json!({"errors": []}))
+        .await;
+    let v = c.state().await;
+    assert!(v["course"]["version"].is_null() && v["course"]["making"].is_null());
+    assert_eq!(v["course"]["saves"], json!([]));
+    assert_eq!(v["course"]["steps"][0]["state"], "learning");
+    for (method, path) in [("GET", "build"), ("GET", "draft"), ("POST", "restore")] {
+        let path = format!("/kid/{path}/{early}");
+        let (code, _) = c.call(&c.kid, method, &path, json!({})).await;
+        assert!((400..500).contains(&code), "{path}: {code}");
+    }
+    // Asking about something doesn't begin another.
+    c.say("what is a knight?").await;
+    assert_eq!(f.get(|m| m.builds.len()), 1);
+    // Their choice goes into the file that's already there.
+    let q2 = c.first_idea(&q).await;
+    c.answer(&q2, &["Ice"]).await;
+    let v = c
+        .until("a build", |p| p["making"]["status"] == "checking")
+        .await;
+    assert_eq!(v["course"]["making"]["begun"], true);
+    let asked = c.asked_for(&f);
+    assert!(asked.len() == 1 && asked[0].begun && asked[0].html.contains("POWER = \"fireball\""));
+    assert!(asked[0].core.contains("hero ==="));
+    let id = v["course"]["making"]["id"].clone();
+    c.passes().await;
+    let (_, file) = c
+        .call(&c.kid, "GET", &format!("/kid/build/{id}"), Value::Null)
+        .await;
+    assert!(file["html"].as_str().unwrap().contains("POWER = \"ice\""));
+    assert_eq!(status_of(&c, early).await, "used");
+    // Then the same for the next step, and the mentor isn't shown any of it.
+    assert_ne!(early_build(&c).await, early);
+    let seen = c.seen_by_mentor().await;
+    assert_eq!(seen["projects"][0]["builds"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_reward_waits_for_an_early_build_thats_still_being_written() {
+    let (c, f) = club().await;
+    f.set(|m| m.slow_build_ms = 400);
+    let q = c.start().await;
+    let q = c.first_idea(&q).await;
+    c.answer(&q, &["Ice"]).await;
+    assert!(c.asked_for(&f).is_empty(), "it's still waiting");
+    assert_eq!(c.state().await["course"]["making"]["status"], "writing");
+    c.passes().await;
+    let asked = c.asked_for(&f);
+    assert!(asked.len() == 1 && asked[0].begun);
+}
+
+#[tokio::test]
+async fn an_early_build_that_never_works_is_forgotten() {
+    let (c, f) = club().await;
+    f.set(|m| m.bad_build_check = 3);
+    let q = c.start().await;
+    let q = c.first_idea(&q).await;
+    // Nobody is told, because nobody was waiting.
+    assert!(!c.state().await.to_string().contains("failed"));
+    c.answer(&q, &["Ice"]).await;
+    c.passes().await;
+    let asked = c.asked_for(&f);
+    assert!(asked.len() == 1 && !asked[0].begun && asked[0].html.is_empty());
+}
+
+#[tokio::test]
+async fn early_builds_keep_up_with_the_child_and_the_plan() {
+    let (c, f) = club().await;
+    let next = c.first_piece().await;
+    let first = early_build(&c).await;
+    // A change they make meanwhile isn't lost.
+    let id = c.state().await["course"]["version"].clone();
+    let html = c
+        .app
+        .db
+        .tx(|t| db::build_html(t, id.as_i64().unwrap()))
+        .unwrap();
+    let at = html[..html.find("START_MAGIC = 5").unwrap()]
+        .encode_utf16()
+        .count()
+        + 14;
+    let mine = json!({"changes": [{"start": at, "end": at + 1, "new": "9"}]});
+    c.k(&format!("/tweak/{id}"), mine).await;
+    let q = c.answer(&next, &["Check that", "Take 1", "Show the"]).await;
+    assert_eq!(status_of(&c, first).await, "checking");
+    c.answer(&q, &["3"]).await;
+    c.until("a build", |p| p["making"]["status"] == "checking")
+        .await;
+    let job = c.asked_for(&f).last().unwrap().clone();
+    assert!(job.begun && job.html.contains("START_MAGIC = 9") && job.keep.is_empty());
+    c.passes().await;
+
+    // A new plan needs a new one, but only so many times.
+    let old = early_build(&c).await;
+    let step = |piece: &str| json!([{"id": 3, "piece": piece, "concept": "c", "why": "w"}]);
+    let say = async |piece: &str| {
+        f.set(|m| m.lessons = vec![lesson(json!({"plan": step(piece), "working_on": 3}))]);
+        c.say("something else").await;
+    };
+    say("dragons").await;
+    assert_eq!(status_of(&c, old).await, "dropped");
+    assert_ne!(early_build(&c).await, old);
+    say("robots").await;
+    assert_eq!(c.state().await["course"]["to_check"], json!([]));
+    assert_eq!(
+        f.get(|m| m.builds.iter().filter(|b| b.kind == "early").count()),
+        4
+    );
 }
 
 #[tokio::test]
@@ -551,7 +754,7 @@ async fn export_has_everything_and_delete_leaves_nothing() {
         .db
         .tx(|t| {
             for table in [
-                "kids", "courses", "turns", "builds", "notes", "usage", "flags", "log",
+                "kids", "courses", "turns", "builds", "early", "notes", "usage", "flags", "log",
             ] {
                 let n: i64 =
                     t.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))?;
@@ -651,4 +854,22 @@ async fn the_run_page_has_its_own_strict_policy() {
     let odd = policy(get("/run", "x; script-src *").await.unwrap());
     assert!(!odd.contains('*'), "{odd}");
     assert!(policy(get("/api/status", "a").await.unwrap()).contains("frame-ancestors 'none'"));
+}
+
+#[test]
+fn a_changed_library_gets_a_new_address() {
+    let dir = std::env::temp_dir().join(format!("club-lib-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, s: &str| std::fs::write(dir.join(name), s).unwrap();
+    write(
+        "imports.json",
+        r#"{"kits/maker": "maker.js", "more/": "more/"}"#,
+    );
+    write("maker.js", "1");
+    let old = club_server::run::page(Some(&dir));
+    assert!(old.contains("maker.js?v=") && old.contains(r#""more/":"more/""#));
+    assert_eq!(club_server::run::page(Some(&dir)), old);
+    write("maker.js", "22");
+    assert_ne!(club_server::run::page(Some(&dir)), old);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -3,11 +3,15 @@
 //! works, never how well the real AI teaches.
 
 use super::*;
-use crate::db::Event;
+use crate::{
+    db::Event,
+    kits::{self, READY, Ready},
+};
 use club_core::course::{
     Block, BlockKind, Choice, CodeLine, Course, MemoryKind, NewMemory, PlanStep, QuestionType,
     RIGHT_NEEDED, StepState,
 };
+use club_core::maker::{Help, Kit, New, Order, View};
 use std::time::Duration;
 
 const GAME: &str = include_str!("demo.html");
@@ -471,23 +475,21 @@ fn next_lesson(job: &TeachJob) -> Lesson {
 
 /// The game at a level, with the child's choices in it.
 pub fn game(level: u32, power: &str) -> String {
-    GAME.replace("const LEVEL = 1 ", &format!("const LEVEL = {level} "))
+    GAME.replace("let LEVEL = 1 ", &format!("let LEVEL = {level} "))
         .replace(
             "const POWER = \"fireball\"",
             &format!("const POWER = \"{power}\""),
         )
 }
 
-fn idea(level: u32) -> &'static str {
-    match level {
-        1 => {
-            "  if (hero === \"knight\") {\n    heroPicture = \"🛡️\"\n  } else {\n    heroPicture = \"🧙\"\n  }"
-        }
-        2 => "    if (magicLeft > 0) {\n      magicLeft = magicLeft - 1",
-        _ => {
-            "  for (let number = 0; number < MONSTERS; number++) {\n    monsters.push({ x: 0.6 + number * 0.12, picture: \"👾\" })\n  }"
-        }
-    }
+/// The lines for every idea so far.
+fn idea(level: u32) -> String {
+    [
+        "  if (hero === \"knight\") {\n    heroPicture = \"🛡️\"\n  } else {\n    heroPicture = \"🧙\"\n  }",
+        "const START_MAGIC = 5\n    if (magicLeft > 0) {\n      magicLeft = magicLeft - 1\n    } else {\n      wobble = 1\n    }",
+        "const MONSTERS = 6\n  for (let number = 0; number < MONSTERS; number++) {\n    monsters.push({ x: 0.6 + number * 0.12, picture: \"👾\" })\n  }",
+    ][..level.clamp(1, 3) as usize]
+        .join("\n")
 }
 
 fn builder_reply(job: &BuildJob) -> String {
@@ -503,15 +505,36 @@ fn builder_reply(job: &BuildJob) -> String {
             .find(|l| l.starts_with("const GLOW"))
             .unwrap_or_default();
         return format!(
-            "<summary>Your hero has a new glow.</summary>\n<idea>\nconst GLOW = \"{colour}\"\n</idea>\n<edit><old>{line}</old><new>const GLOW = \"{colour}\"     // the colour of your hero's glow</new></edit>"
+            "<summary>Your hero has a new glow.</summary>\n<idea>\n{}\nconst GLOW = \"{colour}\"\n</idea>\n<edit><old>{line}</old><new>const GLOW = \"{colour}\"     // the colour of your hero's glow</new></edit>",
+            job.core
         );
     }
-    let level = get("LEVEL=").and_then(|l| l.parse().ok()).unwrap_or(1);
+    // The first line has the piece. Others name what's there already.
+    let first = job.instructions.lines().next().unwrap_or_default();
+    let planned = plan()
+        .iter()
+        .zip(1..)
+        .find(|(s, _)| job.kind == "early" && first.contains(&s.piece))
+        .map(|(_, n)| n);
+    let level = planned.or_else(|| get("LEVEL=")?.parse().ok()).unwrap_or(1);
     let summary = match level {
         1 => "Pick a knight or a wizard, then walk and jump in front of the castle.",
         2 => "Your heroes can attack now, and the wizard's magic runs out.",
         _ => "Waves of monsters march in, and you can score points.",
     };
+    if job.begun {
+        // The piece is there already, so only their choice is left.
+        let line = job
+            .html
+            .lines()
+            .find(|l| l.starts_with("const POWER"))
+            .unwrap_or_default();
+        let new = line.replace("fireball", get("POWER=").unwrap_or("fireball"));
+        return format!(
+            "<summary>{summary}</summary>\n<idea>\n{}\n</idea>\n<edit><old>{line}</old><new>{new}</new></edit>",
+            job.core
+        );
+    }
     let mut html = game(level, get("POWER=").unwrap_or("fireball"));
     // Keep a colour they chose earlier.
     let glow = |h: &str| {
@@ -557,6 +580,9 @@ impl Model for Demo {
         _: &Meter,
     ) -> AiResult<String> {
         let text = builder_reply(job);
+        if self.slow && job.begun {
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+        }
         for line in text.split_inclusive('\n') {
             on_text(line);
             if self.slow {
@@ -571,4 +597,219 @@ impl Model for Demo {
             reason: String::new(),
         })
     }
+
+    async fn kit(&self, job: &KitJob, _: Option<&str>, _: &Meter) -> AiResult<Kit> {
+        self.pause(700).await;
+        kit_for(&job.idea).kit().map_err(|e| AiError(e.to_string()))
+    }
+    async fn part(&self, job: &PartJob, _: &Meter) -> AiResult<String> {
+        // Longer names take longer, so they don't all arrive at once.
+        self.pause(600 * job.name.len() as u64).await;
+        Ok(demo_part(job))
+    }
+    async fn blocks(&self, job: &BlocksJob, _: Option<&str>, _: &Meter) -> AiResult<Toolkit> {
+        self.pause(900).await;
+        Ok(demo_blocks(job))
+    }
+    async fn help(&self, job: &HelpJob, _: Option<&str>, _: &Meter) -> AiResult<Help> {
+        self.pause(700).await;
+        Ok(demo_help(job))
+    }
+    async fn check_maker(&self, _: &str, _: u8, _: &str, _: &Meter) -> AiResult<Verdict> {
+        Ok(Verdict {
+            ok: true,
+            reason: String::new(),
+        })
+    }
+}
+
+impl Demo {
+    async fn pause(&self, ms: u64) {
+        if self.slow {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
+    }
+}
+
+// ---- Maker ----
+
+fn kit_for(idea: &str) -> &'static Ready {
+    let idea = idea.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| idea.contains(w));
+    let id = if has(&["kart", "car", "rac", "driv", "3d"]) {
+        0
+    } else if has(&["click", "tap", "cookie", "biscuit"]) {
+        2
+    } else {
+        1
+    };
+    &READY[id]
+}
+
+/// A part from the ready-made kits, under whatever name was asked for.
+fn demo_part(job: &PartJob) -> String {
+    if !job.current.is_empty() {
+        // The demo knows one trick: spinning round.
+        let spin = r#""blocks": [
+    { "id": "whirl", "says": "whirl round by [amount]", "kind": "do", "held": true, "inputs": [{ "name": "amount", "start": 5, "min": 0, "max": 30 }], "tip": "Turns a bit each time it runs." },"#;
+        let code = "blocks: {\n    whirl(me, { amount }) { me.turn(amount) },";
+        let (about, rest) = job.current.split_once("<code>").unwrap_or_default();
+        return format!(
+            "{}<code>{}",
+            about.replacen("\"blocks\": [", spin, 1),
+            rest.replacen("blocks: {", code, 1)
+        );
+    }
+    let found = READY.iter().find_map(|r| {
+        let at = r
+            .kit()
+            .ok()?
+            .parts
+            .iter()
+            .position(|p| p.name == job.name)?;
+        Some(r.parts[at])
+    });
+    let spare = match job.view {
+        View::ThreeD => READY[0].parts[2],
+        View::Side | View::Top => READY[1].parts[2],
+    };
+    found.unwrap_or(spare).to_string()
+}
+
+/// Words to look for, and the hand-written block that suits them.
+const MEANS: &[(&[&str], &str)] = &[
+    (&["jump", "hop", "leap"], "jump"),
+    (&["land", "ground"], "onGround"),
+    (&["walk", "left", "right"], "walk"),
+    (&["drive", "forward"], "forward"),
+    (&["turn", "steer"], "turn"),
+    (&["chase", "follow me", "towards", "after me"], "towards"),
+    (&["fast", "boost"], "speedUp"),
+    (&["slow"], "slowDown"),
+    (&["push", "knock", "bounce"], "push"),
+    (&["spin"], "spin"),
+    (&["explo", "bang", "blow"], "explosion"),
+    (&["damage", "hurt", "health", "hit"], "takeHealth"),
+    (&["heal"], "giveHealth"),
+    (&["score", "point", "count"], "addScore"),
+    (&["spark", "magic"], "sparkle"),
+    (&["shake", "wobble"], "shake"),
+    (&["grow", "big", "giant"], "grow"),
+    (&["glow"], "glow"),
+    (&["disappear", "vanish", "collect"], "remove"),
+    (&["shoot", "throw", "fire", "launch"], "launch"),
+    (&["teleport", "back to"], "home"),
+];
+
+/// Picks hand-written blocks by the words in the feature.
+fn demo_blocks(job: &BlocksJob) -> Toolkit {
+    let kit = |say: &str, blocks: Vec<Tool>, already: Vec<String>| Toolkit {
+        say: say.into(),
+        blocks,
+        already,
+    };
+    let pick = |id: &str| kits::tool(id).cloned();
+    let text = match &job.wanted {
+        Wanted::Mend(old, _) => {
+            let mended = pick(&old.id).unwrap_or_else(|| old.clone());
+            return kit("That block is mended.", vec![mended], vec![]);
+        }
+        Wanted::Start => {
+            let blocks = kit_for(&job.idea).tools().into_iter().cloned().collect();
+            return kit(
+                "Here are a few blocks to start with. Drag one out and see what it does.",
+                blocks,
+                vec![],
+            );
+        }
+        Wanted::Feature(t) => t.to_lowercase(),
+    };
+    let (mut blocks, mut already) = (vec![], vec![]);
+    for (_, id) in MEANS
+        .iter()
+        .filter(|(w, _)| w.iter().any(|w| text.contains(w)))
+    {
+        let Some(t) = pick(id) else { continue };
+        match job.have.iter().find(|h| h.1 == t.says) {
+            Some(h) => already.push(h.0.clone()),
+            None if blocks.len() < 6 => blocks.push(t),
+            None => {}
+        }
+    }
+    let say = match (blocks.is_empty(), already.is_empty()) {
+        (true, true) => "What would you see happen? Tell me what moves, or what changes.",
+        (true, false) => "You have the blocks for that already. Which would come first?",
+        _ => "Here are some blocks for that. How will your game know when to use them?",
+    };
+    kit(say, blocks, already)
+}
+
+fn demo_help(job: &HelpJob) -> Help {
+    let text = job
+        .talk
+        .last()
+        .map(|t| t.1.to_lowercase())
+        .unwrap_or_default();
+    let nothing = Order {
+        what: New::Nothing,
+        part: String::new(),
+        icon: String::new(),
+        looks: String::new(),
+        does: String::new(),
+    };
+    let say = |say: &str| Help {
+        say: say.into(),
+        example: vec![],
+        make: nothing.clone(),
+    };
+    let first = job.parts.first().map(|p| p.0.clone()).unwrap_or_default();
+    if text.contains("banana") {
+        return Help {
+            make: Order {
+                what: New::Part,
+                part: "Banana".into(),
+                icon: "🍌".into(),
+                looks: "a big yellow banana".into(),
+                does: "wobble".into(),
+            },
+            ..say(
+                "Good idea. I'm making a banana. You decide what happens when somebody touches it!",
+            )
+        };
+    }
+    if text.contains("whirl") || text.contains("spin") {
+        return Help {
+            make: Order {
+                what: New::Move,
+                part: first,
+                does: "whirl round".into(),
+                ..nothing.clone()
+            },
+            ..say("I'll teach it that now. When it whirls is up to you.")
+        };
+    }
+    if text.contains("blocks for ") {
+        return Help {
+            make: Order {
+                what: New::Blocks,
+                does: text.replace("blocks for ", ""),
+                ..nothing.clone()
+            },
+            ..say("I'm making some blocks for that. How they fit together is up to you.")
+        };
+    }
+    if job.game.is_empty() {
+        return say(
+            "Nothing tells your game what to do yet, so it just waits. What should happen first? Look in When for a block that fits.",
+        );
+    }
+    if job.asked > 1 {
+        return Help {
+            example: vec!["while SPACE is held".into(), "  the jelly wobbles".into()],
+            ..say("Here's how a wobbly jelly might do something like it. What would yours check?")
+        };
+    }
+    say(
+        "Look at which blocks glow while you play. The ones that stay dark never run. What are they waiting for?",
+    )
 }

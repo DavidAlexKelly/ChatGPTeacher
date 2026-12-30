@@ -4,7 +4,10 @@ use crate::{
     ai::Used,
     error::{Api, ApiError},
 };
-use club_core::course::{Answer, Course, Lesson};
+use club_core::{
+    course::{Answer, Course, Lesson},
+    tweak::{self, Tweak},
+};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,6 +40,30 @@ CREATE TABLE IF NOT EXISTS builds(
   summary TEXT NOT NULL DEFAULT '', idea TEXT NOT NULL DEFAULT '', status TEXT NOT NULL,
   tries INTEGER NOT NULL DEFAULT 0, errors TEXT NOT NULL DEFAULT '[]', created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS builds_course ON builds(course_id);
+CREATE TABLE IF NOT EXISTS tweaks(
+  build_id INTEGER PRIMARY KEY REFERENCES builds ON DELETE CASCADE, changes TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS early(
+  build_id INTEGER PRIMARY KEY REFERENCES builds ON DELETE CASCADE, version INTEGER, plan TEXT NOT NULL,
+  base TEXT NOT NULL, used_by INTEGER, keep TEXT NOT NULL DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS makes(
+  id INTEGER PRIMARY KEY, kid_id INTEGER NOT NULL REFERENCES kids ON DELETE CASCADE,
+  doc TEXT NOT NULL, play TEXT NOT NULL DEFAULT '{}', rev INTEGER NOT NULL DEFAULT 0, opened INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS makes_kid ON makes(kid_id);
+CREATE TABLE IF NOT EXISTS parts(
+  id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
+  wish TEXT NOT NULL, change TEXT NOT NULL DEFAULT '', made TEXT NOT NULL DEFAULT '', draft TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, errors TEXT NOT NULL DEFAULT '[]',
+  version INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS parts_make ON parts(make_id);
+CREATE TABLE IF NOT EXISTS make_saves(
+  id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
+  play TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS talk(
+  id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
+  who TEXT NOT NULL, doc TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS talk_make ON talk(make_id);
+CREATE TABLE IF NOT EXISTS part_jobs(
+  id INTEGER PRIMARY KEY, kid_id INTEGER NOT NULL REFERENCES kids ON DELETE CASCADE, created INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS notes(
   id INTEGER PRIMARY KEY, kid_id INTEGER REFERENCES kids ON DELETE CASCADE, mentor TEXT NOT NULL,
   text TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, used INTEGER NOT NULL DEFAULT 0,
@@ -51,6 +78,23 @@ CREATE TABLE IF NOT EXISTS flags(
 CREATE TABLE IF NOT EXISTS log(
   id INTEGER PRIMARY KEY, kid_id INTEGER NOT NULL REFERENCES kids ON DELETE CASCADE,
   mentor TEXT NOT NULL, what TEXT NOT NULL, detail TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS asks(
+  id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
+  who TEXT NOT NULL, text TEXT NOT NULL, mend INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'waiting', tries INTEGER NOT NULL DEFAULT 0,
+  draft TEXT NOT NULL DEFAULT 'null', errors TEXT NOT NULL DEFAULT '{}',
+  say TEXT NOT NULL DEFAULT '', already TEXT NOT NULL DEFAULT '[]', created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tools(
+  id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
+  ask_id INTEGER NOT NULL, doc TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ready',
+  error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+-- What children wrote in blocks before the AI made blocks. Nothing new goes in.
+CREATE TABLE IF NOT EXISTS words(
+  id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
+  print TEXT NOT NULL, is_check INTEGER NOT NULL, text TEXT NOT NULL,
+  doc TEXT NOT NULL DEFAULT 'null', status TEXT NOT NULL DEFAULT 'waiting',
+  tries INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
+  UNIQUE(make_id, print));
 ";
 
 pub const DAY: i64 = 86_400;
@@ -202,12 +246,21 @@ pub fn save_course(c: &Connection, id: i64, course: &Course) -> Api<()> {
     Ok(())
 }
 
+/// Later than everything this child has opened, in lessons or in Maker.
+pub fn next_opened(c: &Connection, kid_id: i64) -> Api<i64> {
+    Ok(c.query_row(
+        "SELECT max(?2, 1+coalesce((SELECT max(opened) FROM courses WHERE kid_id=?1),0),
+                        1+coalesce((SELECT max(opened) FROM makes WHERE kid_id=?1),0))",
+        params![kid_id, now()],
+        |r| r.get(0),
+    )?)
+}
+
 /// Makes this the open one, even when two are opened in the same second.
 pub fn touch_course(c: &Connection, kid_id: i64, id: i64) -> Api<()> {
     let n = c.execute(
-        "UPDATE courses SET opened=max(?3, 1+(SELECT max(opened) FROM courses WHERE kid_id=?1))
-         WHERE id=?2 AND kid_id=?1",
-        params![kid_id, id, now()],
+        "UPDATE courses SET opened=?3 WHERE id=?2 AND kid_id=?1",
+        params![kid_id, id, next_opened(c, kid_id)?],
     )?;
     if n == 0 {
         return Err(ApiError::missing("project"));
@@ -353,9 +406,11 @@ pub fn turns(c: &Connection, course_id: i64) -> Api<Vec<Turn>> {
 /// Everything that asked the teacher for a reply in the last day.
 pub fn turns_today(c: &Connection, kid_id: i64) -> Api<i64> {
     Ok(c.query_row(
-        "SELECT count(*) FROM turns t JOIN courses p ON p.id=t.course_id
+        "SELECT (SELECT count(*) FROM turns t JOIN courses p ON p.id=t.course_id
          WHERE p.kid_id=?1 AND (t.who='child' OR t.status='retried' OR t.doc LIKE '{\"type\":\"started\"%')
-           AND t.created>?2",
+           AND t.created>?2)
+         + (SELECT count(*) FROM talk t JOIN makes k ON k.id=t.make_id
+         WHERE k.kid_id=?1 AND t.who='child' AND t.created>?2)",
         params![kid_id, now() - DAY],
         |r| r.get(0),
     )?)
@@ -368,16 +423,27 @@ pub struct Build {
     pub id: i64,
     pub course_id: i64,
     pub step: u32,
-    /// `demo`, `reward` or `change`.
+    /// `demo`, `reward`, `change`, or `early`: a reward begun while they learn.
     pub kind: String,
     pub instructions: String,
     pub summary: String,
     pub idea: String,
-    /// `writing`, `checking`, `ready` or `failed`.
+    /// `writing`, `checking`, `ready` or `failed`. An early one also ends up
+    /// `used` or `dropped`.
     pub status: String,
     pub tries: u32,
     pub errors: Vec<String>,
     pub created: i64,
+}
+
+impl Build {
+    /// True for what the child gets as part of their project.
+    pub fn is_piece(&self) -> bool {
+        matches!(self.kind.as_str(), "reward" | "change")
+    }
+    pub fn is_early(&self) -> bool {
+        self.kind == "early"
+    }
 }
 
 const BUILD: &str = "SELECT id, course_id, step, kind, instructions, summary, idea, status, tries, errors, created FROM builds";
@@ -442,6 +508,90 @@ pub fn save_build(c: &Connection, b: &Build, html: Option<&str>) -> Api<()> {
     c.execute(
         "UPDATE builds SET summary=?2, idea=?3, status=?4, tries=?5, errors=?6, html=coalesce(?7, html) WHERE id=?1",
         params![b.id, b.summary, b.idea, b.status, b.tries, serde_json::to_string(&b.errors)?, html],
+    )?;
+    Ok(())
+}
+
+/// What the child has changed in a build themselves.
+pub fn tweaks(c: &Connection, build: i64) -> Api<Vec<Tweak>> {
+    let doc: Option<String> = c
+        .query_row(
+            "SELECT changes FROM tweaks WHERE build_id=?1",
+            [build],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(match doc {
+        Some(d) => serde_json::from_str(&d)?,
+        None => vec![],
+    })
+}
+
+pub fn save_tweaks(c: &Connection, build: i64, tweaks: &[Tweak]) -> Api<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO tweaks(build_id, changes) VALUES(?1,?2)",
+        params![build, serde_json::to_string(tweaks)?],
+    )?;
+    Ok(())
+}
+
+/// A build with the child's own changes in it.
+pub fn tweaked_html(c: &Connection, build: i64) -> Api<String> {
+    Ok(tweak::apply(&build_html(c, build)?, &tweaks(c, build)?)?)
+}
+
+/// What an early build was started from, to tell whether it still fits.
+#[derive(Debug, Clone)]
+pub struct Early {
+    pub build: i64,
+    /// The save point it adds to.
+    pub version: Option<i64>,
+    /// The piece and the idea as they were planned.
+    pub plan: String,
+    /// The project as it was, with the child's own changes.
+    pub base: String,
+    /// The reward it became.
+    pub used_by: Option<i64>,
+    /// Changes the child made meanwhile that the builder has to put in.
+    pub keep: Vec<(String, String)>,
+}
+
+fn early_where(c: &Connection, column: &str, id: i64) -> Api<Option<Early>> {
+    let row = c
+        .query_row(
+            &format!(
+                "SELECT build_id, version, plan, base, used_by, keep FROM early WHERE {column}=?1"
+            ),
+            [id],
+            |r| {
+                let keep: String = r.get(5)?;
+                Ok(Early {
+                    build: r.get(0)?,
+                    version: r.get(1)?,
+                    plan: r.get(2)?,
+                    base: r.get(3)?,
+                    used_by: r.get(4)?,
+                    keep: serde_json::from_str(&keep).unwrap_or_default(),
+                })
+            },
+        )
+        .optional()?;
+    Ok(row)
+}
+
+pub fn early(c: &Connection, build: i64) -> Api<Option<Early>> {
+    early_where(c, "build_id", build)
+}
+
+/// The early build that this reward was made from.
+pub fn early_behind(c: &Connection, reward: i64) -> Api<Option<Early>> {
+    early_where(c, "used_by", reward)
+}
+
+pub fn save_early(c: &Connection, e: &Early) -> Api<()> {
+    c.execute(
+        "INSERT OR REPLACE INTO early(build_id, version, plan, base, used_by, keep) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![e.build, e.version, e.plan, e.base, e.used_by, serde_json::to_string(&e.keep)?],
     )?;
     Ok(())
 }

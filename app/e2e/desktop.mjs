@@ -46,6 +46,13 @@ const HOSTILE = `<!doctype html><html><body><p>probe</p><script type="module">
   await attempt('ipcAddress', () => soon(fetch('ipc://localhost/save_export', { method: 'POST', body: '{"name":"escaped-4.json","contents":"x"}' }).then((r) => r.status)))
   await attempt('club', () => soon(fetch('${SERVER}/api/kid/state').then((r) => r.status)))
   await attempt('internet', () => soon(fetch('https' + '://example.com/').then((r) => r.status)))
+  await attempt('libraries', async () => {
+    const names = ['phaser', 'matter-js', 'tone', 'd3', 'chart.js/auto', 'world-map', 'world-map/detailed', 'kits/first-person', 'kits/maker', '@dimforge/rapier3d-compat']
+    const got = await soonish(Promise.all(names.map((n) => import(n))))
+    await got.at(-1).default.init()
+    new (got.at(-1).default.World)({ x: 0, y: -9, z: 0 }).step()
+    return got.length === names.length ? 'work' : 'missing'
+  })
   await attempt('three', async () => { const T = await soonish(import('three')); const r = new T.WebGLRenderer(); r.render(new T.Scene(), new T.PerspectiveCamera()); return 'works' })
   await attempt('python', async () => (await soonish(loadPython())).runPython('sum(range(10))'))
 </script></body></html>`
@@ -91,7 +98,7 @@ try {
   const blocked = ['parentPage', 'token', 'tauriParent', 'tauriInvoke', 'ipcAddress', 'club', 'internet']
   const reached = blocked.filter((k) => !String(probe?.[k]).startsWith('no: '))
   if (reached.length) throw new Error(`the project reached: ${reached.join(', ')}`)
-  if (probe.three !== 'works' || probe.python !== 45) throw new Error('a library did not work')
+  if (probe.three !== 'works' || probe.libraries !== 'work' || probe.python !== 45) throw new Error('a library did not work')
   const saved = readdirSync(join(home, 'Downloads'))
   const real = [process.env.HOME, process.env.USERPROFILE].filter(Boolean).flatMap((h) => [1, 2, 3, 4].map((n) => join(h, `Downloads/escaped-${n}.json`))).filter(existsSync)
   if (real.length || saved.some((f) => f.startsWith('escaped'))) throw new Error('the project saved a file')

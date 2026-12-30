@@ -1,0 +1,42 @@
+<about>
+{
+  "summary": "A giant cookie, ready to be tapped.",
+  "size": { "wide": 5, "long": 1, "tall": 5 },
+  "colours": { "cookie": "#d9a05b", "chips": "#4a2c17" },
+  "solid": false, "falls": false, "ground": false, "turns": "never",
+  "blocks": [
+    { "id": "squash", "says": "squash", "kind": "do", "held": false, "inputs": [], "tip": "Squeezes and springs back." }
+  ]
+}
+</about>
+<code>
+export default {
+  draw(pen, me, { colours }) {
+    const s = (me.data.squash ?? 0)
+    pen.translate(0, -125)
+    pen.scale(1 + s * 0.12, 1 - s * 0.12)
+    pen.fillStyle = '#0002'
+    pen.beginPath(); pen.arc(4, 8, 120, 0, 7); pen.fill()
+    pen.fillStyle = colours.cookie
+    pen.beginPath()
+    for (let i = 0; i <= 40; i++) {
+      const a = (i / 40) * Math.PI * 2
+      const far = 118 + Math.sin(i * 2.7) * 4
+      pen.lineTo(Math.cos(a) * far, Math.sin(a) * far)
+    }
+    pen.fill()
+    for (const [x, y, r] of [[-50, -55, 15], [20, -70, 12], [70, -20, 16], [-10, -12, 14], [-72, 18, 12], [38, 38, 15], [-28, 62, 16], [62, 66, 10], [2, 92, 10]]) {
+      pen.fillStyle = colours.chips
+      pen.beginPath(); pen.arc(x, y, r, 0, 7); pen.fill()
+      pen.fillStyle = '#ffffff40'
+      pen.beginPath(); pen.arc(x - r * 0.3, y - r * 0.3, r * 0.3, 0, 7); pen.fill()
+    }
+  },
+  animate(me, seconds) {
+    me.data.squash = Math.max(0, (me.data.squash ?? 0) - seconds * 6)
+  },
+  blocks: {
+    squash(me) { me.data.squash = 1; me.sound('pop') },
+  },
+}
+</code>

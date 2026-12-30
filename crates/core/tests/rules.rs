@@ -86,6 +86,33 @@ fn course() -> Course {
     .unwrap();
     c
 }
+#[test]
+fn a_piece_is_one_small_thing() {
+    let planned = |piece: &str| {
+        let first = PlanStep {
+            piece: piece.into(),
+            ..step(1, "variables")
+        };
+        Course::new(brief()).apply(&Lesson {
+            plan: vec![first],
+            ..lesson(1)
+        })
+    };
+    assert!(planned("Your own kart, parked and ready, in your colours").is_ok());
+    let RuleError(why) = planned("A colourful 3D kart you can drive around a looping track, with a chase camera, smooth steering, spinning wheels and a live speedometer").unwrap_err();
+    assert!(why.contains("Step 1 is too big"), "{why}");
+
+    let mut c = course();
+    c.steps[0].state = StepState::Understood;
+    let ask = |words: usize| Lesson {
+        build: "word ".repeat(words),
+        ..lesson(1)
+    };
+    assert!(c.clone().apply(&ask(150)).is_ok());
+    let RuleError(why) = c.apply(&ask(151)).unwrap_err();
+    assert!(why.contains("too much to build at once"), "{why}");
+}
+
 fn build(on: u32) -> Lesson {
     Lesson {
         understood: true,

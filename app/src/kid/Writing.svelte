@@ -25,7 +25,7 @@
     box?.scrollTo({ top: box.scrollHeight })
   })
   let says = $derived(
-    making.status === 'checking' ? 'Testing it before you see it…' : making.tries ? 'Found a problem. Fixing it…' : code ? 'Writing the code…' : 'Working out how to build it…',
+    making.status === 'checking' ? 'Testing it before you see it…' : making.tries ? 'Found a problem. Fixing it…' : making.begun ? 'Adding your choices…' : code ? 'Writing the code…' : 'Working out how to build it…',
   )
 </script>
 

@@ -1,0 +1,16 @@
+{
+  "title": "Jumping game", "view": "side", "sky": "#8fd3ff", "ground": "#5aa469",
+  "parts": [
+    { "name": "Hero", "icon": "🦊", "looks": "A small orange fox with a scarf", "does": "look surprised", "places": [{ "x": -8, "y": 0, "direction": 90 }] },
+    { "name": "Platform", "icon": "🟫", "looks": "A grassy block to stand on", "does": "nothing: it's solid, so things can stand on it", "places": [{ "x": -3, "y": 2, "direction": 0 }, { "x": 2, "y": 4, "direction": 0 }, { "x": 7, "y": 2.5, "direction": 0 }] },
+    { "name": "Coin", "icon": "🪙", "looks": "A shiny gold coin", "does": "spin", "places": [{ "x": -3, "y": 3.5, "direction": 0 }, { "x": 2, "y": 5.5, "direction": 0 }, { "x": 7, "y": 4, "direction": 0 }] },
+    { "name": "Slime", "icon": "🟢", "looks": "A wobbly green slime with big eyes", "does": "squash", "places": [{ "x": 5, "y": 0, "direction": 270 }] }
+  ],
+  "ideas": [
+    "Make your hero walk while you hold a key",
+    "Make it jump when you press space",
+    "When your hero touches a coin, make it disappear and count it",
+    "Make the slime take away some health",
+    "Decide how to win, and how to lose"
+  ]
+}

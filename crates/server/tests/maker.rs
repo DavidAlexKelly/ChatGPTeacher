@@ -1,0 +1,769 @@
+mod common;
+use club_core::{
+    maker::{Help, Kit, New, Order},
+    tools::Toolkit,
+};
+use club_server::{kits, maker};
+use common::{Club, Fake};
+use serde_json::{Value, json};
+use std::{sync::Arc, time::Duration};
+
+async fn club() -> (Club, Arc<Fake>) {
+    let f = Arc::new(Fake::default());
+    (Club::new(f.clone()).await, f)
+}
+
+/// Waits until the open Maker game looks right.
+async fn until(c: &Club, what: &str, f: impl Fn(&Value) -> bool) -> Value {
+    for _ in 0..400 {
+        let v = c.state().await["make"].clone();
+        if f(&v) {
+            return v;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("never happened: {what}\n{:#}", c.state().await["make"]);
+}
+async fn ready(c: &Club, kit: &str) -> Value {
+    c.k(
+        "/maker/ready",
+        json!({"age": 11, "experience": "none", "kit": kit}),
+    )
+    .await["make"]
+        .clone()
+}
+async fn idea(c: &Club, text: &str) -> Value {
+    c.k(
+        "/maker/start",
+        json!({"idea": text, "age": 11, "experience": "none"}),
+    )
+    .await;
+    until(c, "parts to choose", |m| m["stage"] != "thinking").await
+}
+fn part<'a>(m: &'a Value, name: &str) -> &'a Value {
+    m["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"] == name)
+        .unwrap_or_else(|| panic!("no {name}: {m:#}"))
+}
+/// Says every waiting part passed its test, until all are done.
+async fn all_pass(c: &Club) -> Value {
+    for _ in 0..30 {
+        let m = until(c, "a part to test, or none left", |m| {
+            m["to_check"][0].is_object()
+                || m["parts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|p| p["status"] == "ready" || p["status"] == "failed")
+        })
+        .await;
+        let Some(p) = m["to_check"].get(0) else {
+            return m;
+        };
+        c.k(
+            &format!("/maker/checked/{}", p["id"]),
+            json!({"errors": []}),
+        )
+        .await;
+    }
+    panic!("never finished");
+}
+/// Saves blocks for the first part.
+async fn save(c: &Club, m: &Value, play: Value) -> (u16, Value) {
+    c.call(
+        &c.kid,
+        "POST",
+        "/kid/maker/save",
+        json!({"make": m["id"], "rev": m["rev"], "play": play}),
+    )
+    .await
+}
+/// Finds a block they have by what it says.
+fn op(m: &Value, says: &str) -> String {
+    let all = m["tools"].as_array().unwrap();
+    let t = all
+        .iter()
+        .find(|t| t["says"].as_str().unwrap().contains(says))
+        .unwrap_or_else(|| panic!("no {says}: {all:#?}"));
+    t["op"].as_str().unwrap().into()
+}
+/// While W is held the kart drives, and when it hits the cone, something happens.
+fn driving(m: &Value, hit: Value) -> Value {
+    let go = json!({"id": "go", "op": op(m, "forward"), "with": {"who": "p1", "speed": 8}});
+    json!({"board": [
+        {"x": 0, "y": 0, "blocks": [{"id": "a", "op": "if", "with": {"test": {"id": "c", "op": "down", "with": {"key": "w"}}}, "sub": {"do": [go]}}]},
+        {"x": 0, "y": 200, "blocks": [{"id": "h", "op": "hit", "with": {"a": "p1", "b": "p3"}, "sub": {"do": [hit]}}]},
+    ]})
+}
+fn show(text: &str) -> Value {
+    json!({"id": "bump", "op": "show", "with": {"text": text}})
+}
+fn feature(m: &Value) -> &Value {
+    m["asks"].as_array().unwrap().last().unwrap()
+}
+/// Describes a feature, and waits until its blocks can be tried or it's over.
+async fn describe(c: &Club, m: &Value, text: &str) -> Value {
+    c.k("/maker/blocks", json!({"make": m["id"], "text": text}))
+        .await;
+    settled(c).await
+}
+async fn settled(c: &Club) -> Value {
+    until(c, "blocks", |m| feature(m)["status"] != "waiting").await
+}
+/// Says how the test run went.
+async fn tried(c: &Club, m: &Value, errors: Value) -> Value {
+    let f = feature(m);
+    c.k(
+        "/maker/tried",
+        json!({"feature": f["id"], "tries": f["tries"], "errors": errors}),
+    )
+    .await;
+    settled(c).await
+}
+fn kit_of(ids: &[&str]) -> Toolkit {
+    Toolkit {
+        say: "Here are some blocks.".into(),
+        blocks: ids.iter().map(|i| kits::tool(i).unwrap().clone()).collect(),
+        already: vec![],
+    }
+}
+const STOMP: &str = "when the monster jumps and lands it does an explosion which causes damage";
+async fn ask(c: &Club, make: &Value, text: &str, seen: Value) -> Value {
+    c.k(
+        "/maker/say",
+        json!({"make": make["id"], "text": text, "seen": seen}),
+    )
+    .await;
+    until(c, "an answer", |m| m["thinking"] == false).await
+}
+fn help(say: &str, what: New, part: &str) -> Help {
+    Help {
+        say: say.into(),
+        example: vec![],
+        make: Order {
+            what,
+            part: part.into(),
+            icon: "🍌".into(),
+            looks: "yellow".into(),
+            does: "spin".into(),
+        },
+    }
+}
+
+#[tokio::test]
+async fn from_an_idea_to_working_parts() {
+    let (c, f) = club().await;
+    let m = idea(&c, "a kart race with my dog").await;
+    assert_eq!(m["stage"], "choosing");
+    assert_eq!(c.state().await["open"], "maker");
+    let v = c.k("/maker/choose", json!({"make": m["id"], "parts": [
+        {"name": "Kart", "looks": "a green kart"}, {"name": "Track", "looks": ""}, {"name": "Dog", "looks": "a brown dog"}]})).await;
+    assert_eq!(v["make"]["stage"], "making");
+    let m = all_pass(&c).await;
+    // A few blocks come with them, tried in the same way.
+    let v = until(&c, "first blocks", |m| m["asks"][0]["status"] == "testing").await;
+    assert!(m["tools"] == json!([]) && v["asks"][0]["who"] == "start");
+    let v = tried(&c, &v, json!({})).await;
+    op(&v, "forward");
+    assert_eq!(part(&m, "Kart")["about"]["blocks"], json!([]));
+    assert_eq!(part(&m, "Kart")["places"][0]["y"], -24.0);
+    let jobs = f.get(|s| s.parts.clone());
+    assert_eq!(jobs.len(), 3);
+    let kart = jobs.iter().find(|j| j.name == "Kart").unwrap();
+    assert!(
+        kart.looks == "a green kart"
+            && kart.does.contains("nothing special")
+            && kart.others.contains(&"Dog".to_string())
+    );
+    let (_, code) = c
+        .call(
+            &c.kid,
+            "GET",
+            &format!("/kid/maker/part/{}", part(&m, "Kart")["id"]),
+            Value::Null,
+        )
+        .await;
+    assert!(
+        code["made"]["code"]
+            .as_str()
+            .unwrap()
+            .contains("export default")
+    );
+    assert_eq!(code["draft"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_part_that_fails_is_fixed_or_given_up_on() {
+    let (c, f) = club().await;
+    let good = kits::find("kart").unwrap().parts[2];
+    f.set(|s| {
+        s.files = vec![
+            good.replace("me.data.shake = 0.3", "window.score = 1"),
+            good.into(),
+        ]
+    });
+    let m = idea(&c, "a kart race").await;
+    c.k(
+        "/maker/choose",
+        json!({"make": m["id"], "parts": [{"name": "Kart"}]}),
+    )
+    .await;
+    let m = until(&c, "a test", |m| m["to_check"][0].is_object()).await;
+    // The first never reached the child. The second try heard why.
+    let jobs = f.get(|s| s.parts.clone());
+    assert_eq!(jobs.len(), 2);
+    assert!(jobs[1].errors[0].contains("`window`") && jobs[1].failed.contains("window.score"));
+    let id = m["to_check"][0]["id"].clone();
+    c.k(
+        &format!("/maker/checked/{id}"),
+        json!({"errors": ["It moves by itself"]}),
+    )
+    .await;
+    let m = until(&c, "the last try", |m| m["to_check"][0]["tries"] == 2).await;
+    assert_eq!(f.get(|s| s.parts[2].errors.clone()), ["It moves by itself"]);
+    c.k(
+        &format!("/maker/checked/{id}"),
+        json!({"errors": ["Still broken"]}),
+    )
+    .await;
+    let m2 = until(&c, "giving up", |m| m["parts"][0]["status"] == "failed").await;
+    assert!(m2["parts"][0]["about"].is_null() && m["id"] == m2["id"]);
+    // They can ask again.
+    c.k(&format!("/maker/again/{id}"), json!({})).await;
+    assert_eq!(all_pass(&c).await["parts"][0]["status"], "ready");
+}
+
+#[tokio::test]
+async fn a_bad_or_unsafe_kit_is_never_shown() {
+    let (c, f) = club().await;
+    let mut too_many: Kit = kits::find("kart").unwrap().kit().unwrap();
+    too_many.parts.extend(too_many.parts.clone());
+    f.set(|s| {
+        s.kits = vec![too_many];
+        s.reject = 1;
+    });
+    let m = idea(&c, "a kart race").await;
+    assert_eq!(m["stage"], "choosing");
+    let why = f.get(|s| s.rejections.clone());
+    assert!(why[0].contains("2 to 5 parts") && why[1] == "the checker said no");
+    // When nothing can be checked, nothing is shown, and they can try again.
+    f.set(|s| s.checker_down = true);
+    let m = idea(&c, "a shark game").await;
+    assert_eq!((&m["stage"], &m["kit"]), (&json!("stuck"), &Value::Null));
+    f.set(|s| {
+        s.checker_down = false;
+        s.screen_down = true;
+    });
+    c.k("/maker/think", json!({"make": m["id"]})).await;
+    assert_eq!(
+        until(&c, "stuck again", |m| m["stage"] != "thinking").await["stage"],
+        "stuck"
+    );
+    f.set(|s| s.screen_down = false);
+    c.k("/maker/think", json!({"make": m["id"]})).await;
+    assert_eq!(
+        until(&c, "a kit", |m| m["stage"] != "thinking").await["stage"],
+        "choosing"
+    );
+}
+
+#[tokio::test]
+async fn blocks_are_saved_checked_and_can_come_back() {
+    let (c, _) = club().await;
+    let m = ready(&c, "kart").await;
+    let (code, v) = save(&c, &m, driving(&m, show("Ow"))).await;
+    assert_eq!((code, &v["rev"]), (200, &json!(1)));
+    // From an old copy.
+    assert_eq!(save(&c, &m, json!({})).await.0, 409);
+    let m = c.state().await["make"].clone();
+    let mut wrong = driving(&m, show("Ow"));
+    wrong["board"][0]["blocks"][0]["op"] = json!("explode");
+    assert_eq!(save(&c, &m, wrong).await.0, 422);
+
+    c.k("/maker/keep", json!({"make": m["id"]})).await;
+    save(&c, &m, json!({})).await;
+    let v = c
+        .k(&format!("/maker/remove/{}", m["parts"][1]["id"]), json!({}))
+        .await;
+    assert_eq!(v["make"]["parts"].as_array().unwrap().len(), 3);
+    c.k(
+        &format!("/maker/restore/{}", v["make"]["saves"][0]["id"]),
+        json!({}),
+    )
+    .await;
+    let (_, now) = c
+        .call(
+            &c.kid,
+            "GET",
+            &format!("/kid/maker/play/{}", m["id"]),
+            Value::Null,
+        )
+        .await;
+    assert_eq!(now["play"]["board"][0]["blocks"][0]["op"], "if");
+    assert_eq!(now["rev"], 4);
+}
+
+#[tokio::test]
+async fn the_helper_sees_their_blocks_and_can_order_things() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    save(&c, &m, driving(&m, show("Ow"))).await;
+    let seen =
+        json!({"judged": {"c": {"yes": 0, "no": 90}}, "vars": {"Kart’s health": 2}, "trouble": []});
+    let m = ask(&c, &m, "it wont go", seen).await;
+    let job = f.get(|s| s.helps[0].clone());
+    assert!(
+        job.game.contains("if (W is held)")
+            && job.game.contains("move Kart forward at speed 8")
+            && job.blocks.contains(&"spin [who] round".to_string())
+    );
+    assert!(
+        job.seen
+            .contains("\"W is held\" was true 0 times and false 90 times")
+            && job.seen.contains("Kart’s health ended up as 2")
+    );
+    assert_eq!(job.asked, 1);
+    let m = ask(&c, &m, "still no", json!({})).await;
+    assert_eq!(f.get(|s| s.helps[1].asked), 2);
+    assert_eq!(f.get(|s| s.helps[1].talk.len()), 3);
+    // Changing something starts the hints again.
+    let mut play = driving(&m, show("Ow"));
+    play["done"] = json!([1]);
+    save(&c, &m, play).await;
+
+    f.set(|s| {
+        s.replies = vec![
+            help("On its way.", New::Part, "Kart"),
+            help("On its way.", New::Part, "Banana"),
+        ]
+    });
+    let m = ask(&c, &m, "a banana please", json!({})).await;
+    assert_eq!(f.get(|s| s.helps[2].asked), 1);
+    assert!(f.get(|s| s.rejections[0].contains("already")));
+    assert_eq!(
+        m["talk"].as_array().unwrap().last().unwrap()["made"],
+        "Banana"
+    );
+    assert_eq!(part(&all_pass(&c).await, "Banana")["status"], "ready");
+
+    // A new move for the cone. A version that loses a move is turned down.
+    let old = kits::find("kart").unwrap().parts[2];
+    let lost = old
+        .replace("\"id\": \"fall\"", "\"id\": \"topple\"")
+        .replace("fall(me)", "topple(me)");
+    f.set(|s| {
+        s.replies = vec![help("Coming.", New::Move, "Cone")];
+        s.files = vec![lost];
+    });
+    ask(&c, &m, "make it whirl", json!({})).await;
+    let m = all_pass(&c).await;
+    let ids = part(&m, "Cone")["about"]["blocks"].to_string();
+    assert!(ids.contains("whirl") && ids.contains("fall"), "{m:#}");
+    assert!(f.get(|s| s.parts.last().unwrap().errors[0].contains("\"fall\"")));
+    assert_eq!(part(&m, "Cone")["version"], 2);
+    let last = m["talk"].as_array().unwrap().last().unwrap().clone();
+    assert!(last["who"] == "app" && last["text"].as_str().unwrap().contains("something new"));
+}
+
+#[tokio::test]
+async fn a_feature_becomes_small_blocks_and_nothing_is_put_together() {
+    let (c, f) = club().await;
+    let m = ready(&c, "jumper").await;
+    let had = m["tools"].as_array().unwrap().len();
+    let v = describe(&c, &m, STOMP).await;
+    let job = f.get(|s| s.features[0].clone());
+    assert!(job.have.iter().any(|h| h.1.contains("jumps")));
+    assert!(job.have.iter().any(|h| h.1 == "Slime: squash"));
+    assert!(job.memory.iter().any(|m| m.contains("vars.health")));
+    // Only what's missing is new, and it's tried before they get it.
+    assert_eq!(feature(&v)["status"], "testing");
+    let draft = feature(&v)["draft"].as_array().unwrap();
+    assert_eq!((draft.len(), &draft[0]["id"]), (1, &json!("explosion")));
+    assert_eq!(v["tools"].as_array().unwrap().len(), had);
+    let v = tried(&c, &v, json!({})).await;
+    let done = feature(&v);
+    assert!(done["status"] == "done" && done["draft"].is_null());
+    for t in ["jumps", "health from", "on the ground"] {
+        assert!(done["already"].to_string().contains(&op(&v, t)), "{t}");
+    }
+    let new = v["tools"].as_array().unwrap().last().unwrap();
+    assert!(new["says"] == "explosion at [who]" && new["ask"] == done["id"]);
+    // Their board is exactly as they left it.
+    assert_eq!(v["rev"], m["rev"]);
+    let seen = c.seen_by_mentor().await;
+    assert_eq!(seen["makes"][0]["blocks"], "");
+    assert_eq!(seen["makes"][0]["asks"][1]["text"], STOMP);
+    // Asking for what's there already costs no new blocks.
+    let v = describe(&c, &v, "an explosion").await;
+    assert_eq!(feature(&v)["status"], "done");
+    assert_eq!(v["tools"].as_array().unwrap().len(), had + 1);
+    // An unclear one gets a question.
+    let v = describe(&c, &v, "make it cool").await;
+    assert!(
+        feature(&v)["say"]
+            .as_str()
+            .unwrap()
+            .contains("What would you see")
+    );
+}
+
+#[tokio::test]
+async fn blocks_that_do_too_much_or_go_wrong_are_made_again() {
+    let (c, f) = club().await;
+    let m = ready(&c, "clicker").await;
+    let mut whole = kit_of(&["explosion"]);
+    whole.blocks[0].says = "[who] explodes when it lands".into();
+    f.set(|s| {
+        s.toolkits = vec![whole, kit_of(&["explosion", "takeHealth"])];
+        s.reject = 1;
+    });
+    let v = describe(&c, &m, STOMP).await;
+    assert!(f.get(|s| s.rejections[0].contains("never decides when")));
+    assert_eq!(f.get(|s| s.rejections[1].clone()), "the checker said no");
+    // The demo answers from here on. One of its blocks goes wrong in the test run.
+    let ids: Vec<_> = feature(&v)["draft"].as_array().unwrap().clone();
+    assert_eq!(ids.len(), 4);
+    let v = tried(&c, &v, json!({"0": "nope is not defined"})).await;
+    assert_eq!(
+        (&feature(&v)["status"], &feature(&v)["tries"]),
+        (&json!("testing"), &json!(1))
+    );
+    let job = f.get(|s| s.features.last().unwrap().clone());
+    let (draft, errors) = job.failed.unwrap();
+    assert_eq!(errors[&draft.blocks[0].id], "nope is not defined");
+    // An answer about an older try is ignored.
+    c.k(
+        "/maker/tried",
+        json!({"feature": feature(&v)["id"], "tries": 0, "errors": {}}),
+    )
+    .await;
+    assert_eq!(feature(&c.state().await["make"])["status"], "testing");
+    let v = tried(&c, &v, json!({"0": "no"})).await;
+    let had = m["tools"].as_array().unwrap().len();
+    let v = tried(&c, &v, json!({"0": "no"})).await;
+    // The ones that work are theirs all the same.
+    assert_eq!(feature(&v)["status"], "done");
+    assert!(feature(&v)["say"].as_str().unwrap().contains("left it out"));
+    assert_eq!(v["tools"].as_array().unwrap().len(), had + 3);
+}
+
+#[tokio::test]
+async fn a_block_that_breaks_while_playing_can_be_mended() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    save(&c, &m, driving(&m, show("Ow"))).await;
+    let forward = op(&m, "forward");
+    let broken = |more: Value| {
+        let mut b = json!({"make": m["id"], "op": forward});
+        b.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        b
+    };
+    let status = |m: &Value| {
+        let all = m["tools"].as_array().unwrap().clone();
+        all.iter().find(|t| t["op"] == forward).unwrap()["status"].clone()
+    };
+    // There's nothing to mend yet.
+    let v = c.k("/maker/broken", broken(json!({"mend": true}))).await;
+    assert_eq!(v["make"]["asks"].as_array().unwrap().len(), 1);
+    let v = c.k("/maker/broken", broken(json!({"error": "oops"}))).await;
+    assert_eq!(status(&v["make"]), "broken");
+    let mut other = kit_of(&["forward"]);
+    other.blocks[0].slots.reverse();
+    f.set(|s| s.toolkits = vec![other]);
+    c.k("/maker/broken", broken(json!({"mend": true}))).await;
+    let v = settled(&c).await;
+    assert!(f.get(|s| s.rejections[0].contains("as they were")));
+    let v = tried(&c, &v, json!({})).await;
+    assert_eq!(status(&v), "ready");
+    assert_eq!(v["tools"], m["tools"]);
+}
+
+#[tokio::test]
+async fn unchecked_blocks_are_never_given_out() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    let same = async |set: fn(&mut common::Mood)| {
+        f.set(set);
+        let v = describe(&c, &m, "an explosion").await;
+        assert_eq!(feature(&v)["status"], "stuck");
+        assert_eq!(v["tools"], m["tools"]);
+    };
+    same(|s| s.reject = 9).await;
+    same(|s| {
+        s.reject = 0;
+        s.checker_down = true;
+    })
+    .await;
+    same(|s| {
+        s.checker_down = false;
+        s.screen_down = true;
+    })
+    .await;
+    f.set(|s| s.screen_down = false);
+    assert_eq!(
+        feature(&describe(&c, &m, "an explosion").await)["status"],
+        "testing"
+    );
+    // Only one at a time, and what they write is screened.
+    let more = async |text: &str| {
+        let b = json!({"make": m["id"], "text": text});
+        c.call(&c.kid, "POST", "/kid/maker/blocks", b).await.0
+    };
+    assert_eq!(more("another thing").await, 400);
+    assert_eq!(more("I want to kill myself").await, 423);
+}
+
+#[tokio::test]
+async fn a_worry_in_a_feature_pauses_the_child() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    f.set(|s| s.concern = true);
+    c.k(
+        "/maker/blocks",
+        json!({"make": m["id"], "text": "something sad"}),
+    )
+    .await;
+    for _ in 0..200 {
+        if c.state().await["kid"]["paused"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(c.state().await["kid"]["paused"], true);
+    let seen = c.seen_by_mentor().await;
+    assert_eq!(seen["makes"][0]["asks"][1]["status"], "flagged");
+}
+
+#[tokio::test]
+async fn blocks_can_be_put_away_unless_they_are_used() {
+    let (c, _) = club().await;
+    let m = ready(&c, "kart").await;
+    c.k("/maker/keep", json!({"make": m["id"]})).await;
+    save(&c, &m, driving(&m, show("Ow"))).await;
+    let away = async |says: &str| {
+        let path = format!("/kid/maker/forget/{}", &op(&m, says)[1..]);
+        c.call(&c.kid, "POST", &path, json!({})).await.0
+    };
+    assert_eq!(away("forward").await, 400);
+    c.k("/maker/keep", json!({"make": m["id"]})).await;
+    save(&c, &c.state().await["make"].clone(), json!({})).await;
+    assert_eq!(away("forward").await, 200);
+    assert_eq!(away("forward").await, 404);
+    // Going back to when it was used leaves it out, and keeps the rest.
+    let v = c.state().await;
+    let saves = v["make"]["saves"].as_array().unwrap().clone();
+    c.k(&format!("/maker/restore/{}", saves[1]["id"]), json!({}))
+        .await;
+    let blocks = c.seen_by_mentor().await["makes"][0]["blocks"].to_string();
+    assert!(
+        blocks.contains("show Ow") && blocks.contains("if (W is held)\\n  (nothing"),
+        "{blocks}"
+    );
+}
+
+#[tokio::test]
+async fn new_blocks_have_a_daily_limit_and_an_older_game_can_get_some() {
+    let (c, _) = club().await;
+    let m = ready(&c, "kart").await;
+    c.app.db.tx(|t| {
+        t.execute("DELETE FROM tools", [])?;
+        t.execute("INSERT INTO words(make_id, print, is_check, text, doc, status, created) VALUES(?1, 'x', 0, 'kart goes', '{\"clear\":\"it goes\",\"code\":\"it.x = 1\",\"remembers\":[]}', 'fine', 1)", [m["id"].as_i64()])?;
+        Ok(())
+    }).unwrap();
+    // What they wrote before still has its code.
+    assert_eq!(c.state().await["make"]["notes"][0]["code"], "it.x = 1");
+    c.k("/maker/blocks", json!({"make": m["id"]})).await;
+    let v = settled(&c).await;
+    let v = tried(&c, &v, json!({})).await;
+    assert!(v["tools"].as_array().unwrap().len() > 3 && feature(&v)["who"] == "start");
+    c.app.db.tx(|t| {
+        for _ in 0..40 {
+            t.execute("INSERT INTO asks(make_id, who, text, status, created) VALUES(?1, 'child', 'x', 'done', unixepoch())", [m["id"].as_i64()])?;
+        }
+        Ok(())
+    }).unwrap();
+    let b = json!({"make": m["id"], "text": "an explosion"});
+    assert_eq!(c.call(&c.kid, "POST", "/kid/maker/blocks", b).await.0, 429);
+}
+
+#[tokio::test]
+async fn a_new_move_that_never_works_leaves_the_part_alone() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    f.set(|s| {
+        s.replies = vec![help("Coming.", New::Move, "Kart")];
+        s.files = vec!["nonsense".into(); 3];
+    });
+    ask(&c, &m, "make it whirl", json!({})).await;
+    let m = until(&c, "giving up", |m| {
+        m["talk"].as_array().unwrap().last().unwrap()["who"] == "app"
+    })
+    .await;
+    let kart = part(&m, "Kart");
+    assert!(kart["status"] == "ready" && kart["changing"] == false && kart["version"] == 1);
+}
+
+#[tokio::test]
+async fn unchecked_help_is_never_shown_and_worries_pause() {
+    let (c, f) = club().await;
+    let m = ready(&c, "clicker").await;
+    f.set(|s| s.reject = 9);
+    let m = ask(&c, &m, "help me", json!({})).await;
+    let last = m["talk"].as_array().unwrap().last().unwrap()["text"].clone();
+    assert!(last.as_str().unwrap().starts_with("Sorry, I lost"));
+    let seen = c.seen_by_mentor().await;
+    let blocked = seen["makes"][0]["talk"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|t| t["status"] == "blocked")
+        .count();
+    assert_eq!(blocked, 3);
+
+    f.set(|s| {
+        s.reject = 0;
+        s.concern = true;
+    });
+    c.k(
+        "/maker/say",
+        json!({"make": m["id"], "text": "something sad"}),
+    )
+    .await;
+    for _ in 0..200 {
+        if c.state().await["kid"]["paused"] == true {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let v = c.state().await;
+    assert!(v["kid"]["paused"] == true && v["make"].is_null());
+    assert_eq!(save(&c, &m, json!({})).await.0, 423);
+}
+
+#[tokio::test]
+async fn words_in_blocks_are_screened_once() {
+    let (c, _) = club().await;
+    let m = ready(&c, "kart").await;
+    let with = |t: &str| driving(&m, show(t));
+    assert_eq!(save(&c, &m, with("hello")).await.0, 200);
+    let m = c.state().await["make"].clone();
+    assert_eq!(save(&c, &m, with("I want to kill myself")).await.0, 423);
+    assert_eq!(c.state().await["kid"]["paused"], true);
+}
+
+#[tokio::test]
+async fn games_are_private_and_mentors_see_them() {
+    let (c, _) = club().await;
+    let m = ready(&c, "kart").await;
+    save(&c, &m, driving(&m, show("Ow"))).await;
+    let v = c.seen_by_mentor().await;
+    let game = &v["makes"][0];
+    assert!(game["blocks"].as_str().unwrap().contains("if (W is held)"));
+    assert_eq!(game["ideas"], json!(["events", "if", "inputs"]));
+    let (code, whole) = c
+        .call(
+            &c.mentor,
+            "GET",
+            &format!("/mentor/makes/{}", m["id"]),
+            Value::Null,
+        )
+        .await;
+    assert!(
+        code == 200
+            && whole["parts"].as_array().unwrap().len() == 4
+            && whole["play"]["board"].is_array()
+    );
+
+    let other = c
+        .app
+        .db
+        .tx(|t| {
+            let k = club_server::auth::add_kid(t, "Nosy", "NSYY-2345")?;
+            club_server::auth::start_session(t, club_server::auth::Who::Kid(k))
+        })
+        .unwrap();
+    for (method, path) in [
+        ("GET", format!("/kid/maker/play/{}", m["id"])),
+        ("POST", format!("/kid/maker/open/{}", m["id"])),
+        ("GET", format!("/kid/maker/part/{}", m["parts"][0]["id"])),
+        ("POST", format!("/kid/maker/remove/{}", m["parts"][0]["id"])),
+        ("POST", format!("/kid/maker/forget/{}", m["tools"][0]["id"])),
+    ] {
+        assert_eq!(
+            c.call(
+                &other,
+                method,
+                &path,
+                if method == "GET" {
+                    Value::Null
+                } else {
+                    json!({})
+                }
+            )
+            .await
+            .0,
+            404,
+            "{path}"
+        );
+    }
+    assert_eq!(
+        c.call(
+            &c.kid,
+            "GET",
+            &format!("/mentor/makes/{}", m["id"]),
+            Value::Null
+        )
+        .await
+        .0,
+        403
+    );
+    let made = c.app.db.tx(|t| maker::makes(t, c.kid_id)).unwrap();
+    assert_eq!(made.len(), 1);
+}
+
+#[tokio::test]
+async fn lessons_and_maker_take_turns_and_parts_have_a_daily_limit() {
+    let (c, _) = club().await;
+    let m = ready(&c, "kart").await;
+    c.start().await;
+    let v = c.state().await;
+    assert_eq!(v["open"], "lessons");
+    assert_eq!(
+        c.k(&format!("/maker/open/{}", m["id"]), json!({})).await["open"],
+        "maker"
+    );
+    assert_eq!(
+        c.k(&format!("/open/{}", v["course"]["id"]), json!({}))
+            .await["open"],
+        "lessons"
+    );
+    c.app
+        .db
+        .tx(|t| {
+            for _ in 0..40 {
+                t.execute(
+                    "INSERT INTO part_jobs(kid_id, created) VALUES(?1, unixepoch())",
+                    [c.kid_id],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let m = idea(&c, "a kart race").await;
+    let (code, _) = c
+        .call(
+            &c.kid,
+            "POST",
+            "/kid/maker/choose",
+            json!({"make": m["id"], "parts": [{"name": "Kart"}]}),
+        )
+        .await;
+    assert_eq!(code, 429);
+    // Nothing half done.
+    assert_eq!(c.state().await["make"]["stage"], "choosing");
+}

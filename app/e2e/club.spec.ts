@@ -1,30 +1,10 @@
-import { expect, test, type APIRequestContext, type Browser, type Page } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import { BIG, PHONE, newKid, open, shot } from './helpers'
 
-const shots = process.env.SHOTS
-const shot = async (p: Page, name: string) => {
-  if (shots) await p.screenshot({ path: `${shots}/${name}.png` })
-}
-const BIG = { width: 1180, height: 820 }
-const PHONE = { width: 390, height: 780 }
-
-/** A child of their own for each test, so tests can run side by side. */
-async function newKid(request: APIRequestContext, nickname: string) {
-  const { token } = await (await request.post('/api/login/mentor', { data: { name: 'mentor', password: 'demo-mentor' } })).json()
-  const made = await request.post('/api/mentor/kids', { data: { nickname }, headers: { authorization: `Bearer ${token}` } })
-  expect(made.ok()).toBe(true)
-  return (await made.json()).code as string
-}
-async function open(browser: Browser, who: 'learner' | 'mentor', name: string, secret: string, size = BIG) {
-  const page = await (await browser.newContext({ viewport: size, hasTouch: size === PHONE })).newPage()
-  page.on('pageerror', (e) => { throw e })
-  await page.goto('/')
-  await page.getByRole('button', { name: `I'm a ${who}` }).click()
-  await page.getByLabel(who === 'mentor' ? 'Name' : 'Nickname').fill(name)
-  await page.getByLabel(who === 'mentor' ? 'Password' : 'Code from').fill(secret)
-  await page.getByRole('button', { name: "Let's go" }).click()
-  return page
-}
 async function brief(p: Page) {
+  const lessons = p.getByRole('button', { name: 'Teach me while we build' })
+  await expect(lessons.or(p.getByLabel('My idea')).first()).toBeVisible()
+  if (await lessons.isVisible()) await lessons.click()
   await p.getByLabel('My idea').fill('A game where you pick a knight or a wizard')
   await p.getByLabel('How old are you?').fill('11')
   await p.getByText('Never', { exact: true }).click()
@@ -47,7 +27,8 @@ async function firstPiece(p: Page) {
 
 test('a child goes from an idea to a finished game', async ({ browser, request }) => {
   const kid = await open(browser, 'learner', 'Ash', await newKid(request, 'Ash'))
-  await expect(kid.getByRole('heading', { name: 'What do you want to make?' })).toBeVisible()
+  await kid.getByRole('button', { name: 'Teach me while we build' }).click()
+  await expect(kid.getByRole('heading', { name: 'What game do you want to make?' })).toBeVisible()
   await shot(kid, '1-brief')
   await brief(kid)
 
@@ -78,8 +59,8 @@ test('a child goes from an idea to a finished game', async ({ browser, request }
   await kid.getByRole('button', { name: 'else', exact: true }).click()
   await kid.getByRole('button', { name: 'Ice blasts' }).click()
 
-  // The code is written in front of them, tested, then handed over.
-  await expect(kid.locator('pre')).toContainText('<!doctype html>')
+  // It was begun while they were learning, so only their choice is left to add.
+  await expect(kid.getByText('Adding your choices…')).toBeVisible()
   await shot(kid, '3-writing')
   await expect(kid.getByText('You earned it')).toBeVisible()
   await shot(kid, '4-reward')
@@ -89,9 +70,26 @@ test('a child goes from an idea to a finished game', async ({ browser, request }
   await expect(game(kid).getByText('Wise Wizard')).toBeVisible()
   await shot(kid, '5-playing')
   await kid.getByRole('button', { name: 'Code', exact: true }).click()
-  await expect(kid.locator('.idea').first()).toBeInViewport()
-  await expect(kid.locator('.idea').first()).toContainText('if (hero === "knight")')
+  // Only the lines they've learned about, as logic they can change. The game runs beside it.
+  await expect(kid.getByRole('heading', { name: 'When it’s time to choose hero' })).toBeVisible()
+  await expect(kid.locator('.logic pre').first()).toBeVisible()
+  await expect(kid.getByLabel('Lesson', { exact: true })).toBeHidden()
+  await kid.getByLabel('Choose for hero').selectOption("isn't")
+  await kid.getByLabel('Value for hero picture').last().fill('🐉 "<b>')
+  await kid.getByLabel('Value for hero picture').last().press('Enter')
+  await expect(kid.locator('.logic pre').first()).toContainText('if (hero !== "knight")')
+  await expect(kid.locator('.logic pre').first()).toContainText('heroPicture = "🐉 b"')
+  await game(kid).getByRole('button', { name: 'Knight' }).click()
   await shot(kid, '6-code')
+  // It's kept, and can all be put back.
+  await expect.poll(async () => (await kid.request.get('/api/kid/state', { headers: { authorization: `Bearer ${await kid.evaluate(() => localStorage.getItem('club:token'))}` } })).json().then((v) => v.course.changes.length)).toBe(2)
+  await kid.reload()
+  await kid.getByRole('button', { name: 'Show my project' }).click()
+  await kid.getByRole('button', { name: 'Code', exact: true }).click()
+  await expect(kid.getByLabel('Choose for hero')).toHaveValue('!==')
+  await kid.getByRole('button', { name: 'Put it all back' }).click()
+  await expect(kid.getByLabel('Choose for hero')).toHaveValue('===')
+  await kid.getByRole('button', { name: 'Hide my project' }).click()
 
   // Second piece, by putting things in order.
   for (const t of ['Check that', 'Take 1 away', 'Show the spell']) await kid.getByRole('button', { name: t }).click()
@@ -131,7 +129,8 @@ test('a child goes from an idea to a finished game', async ({ browser, request }
   await expect(path(kid, 2)).toContainText('Built')
   await expect(kid.getByRole('button', { name: 'Show my project' })).toBeVisible()
   await kid.getByLabel('Project', { exact: true }).selectOption('new')
-  await expect(kid.getByRole('heading', { name: 'What do you want to make next?' })).toBeVisible()
+  await kid.getByRole('button', { name: 'Teach me while we build' }).click()
+  await expect(kid.getByRole('heading', { name: 'What game do you want to make next?' })).toBeVisible()
   await brief(kid)
   await expect(path(kid, 0)).toContainText('Learning now')
   await expect(kid.getByLabel('Project', { exact: true }).locator('option')).toHaveCount(3)
@@ -198,6 +197,11 @@ test('on a phone the lesson and the project take turns', async ({ browser, reque
   await shot(kid, 'p3-writing')
   await kid.getByRole('button', { name: 'Try it out' }).click()
   await game(kid).getByRole('button', { name: 'Knight' }).tap()
+  await expect(game(kid).getByText('Brave Knight')).toBeVisible()
+  await kid.getByRole('button', { name: 'Code', exact: true }).click()
+  await noSidewaysScroll(kid)
+  await shot(kid, 'p4b-code')
+  await kid.getByRole('button', { name: 'Try it' }).click()
   await expect(game(kid).getByText('Brave Knight')).toBeVisible()
   expect(await kid.evaluate(() => history.length), 'the Back button').toBe(pages)
   await expect(kid.getByRole('button', { name: /Lesson.*something new/ })).toBeVisible()

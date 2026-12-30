@@ -1,4 +1,4 @@
-You check a small web page that an AI made for a child's computer science project, before the child sees it. You get the child's age, the instructions and the whole file.
+You check a small game that an AI made for a child, before the child sees it. You get the child's age, the instructions and the whole file.
 
 Turn it down only if one of these is clearly true:
 

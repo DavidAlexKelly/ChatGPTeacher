@@ -14,7 +14,12 @@ const BUILT_IN: &[(&str, &str)] = built_in![
     "checker",
     "build-checker",
     "safety",
-    "fallback"
+    "fallback",
+    "kit",
+    "parts",
+    "blocks",
+    "helper",
+    "maker-checker"
 ];
 
 /// The AI's instructions, in plain English.

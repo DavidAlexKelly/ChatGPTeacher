@@ -1,4 +1,4 @@
-use club_server::builds::read_reply;
+use club_server::builds::{carry_over, read_reply};
 
 const PAGE: &str = "<!doctype html>\n<html><body>\nconst a = 1\nconst b = 1\n</body></html>";
 
@@ -39,4 +39,22 @@ fn problems_are_explained() {
         assert!(e.contains(says), "{e} should say {says}");
     }
     assert!(read_reply(&app("<html><svg xmlns=\"http://www.w3.org/2000/svg\">"), "").is_ok());
+}
+
+#[test]
+fn a_childs_changes_move_to_a_newer_file_or_are_handed_back() {
+    let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+    let (file, left) = carry_over(
+        "start\n  let a = 1\nlet a = 10\nlet b = 2\nlet b = 2\nend",
+        vec![
+            pair("let a = 1", "let a = 5"),
+            pair("let b = 2", "let b = 3"),
+            pair("gone", "back"),
+        ],
+    );
+    assert_eq!(
+        file,
+        "start\n  let a = 5\nlet a = 10\nlet b = 2\nlet b = 2\nend"
+    );
+    assert_eq!(left, [pair("let b = 2", "let b = 3"), pair("gone", "back")]);
 }

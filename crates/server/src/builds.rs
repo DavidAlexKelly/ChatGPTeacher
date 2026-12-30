@@ -3,6 +3,10 @@
 //! builder writes it -> plain checks -> AI check -> the child's app test-runs
 //! it out of sight -> save point. Problems go back to the builder, up to three
 //! tries. The server never runs a project itself.
+//!
+//! The next reward is begun early, while the child is still learning, and goes
+//! through the same steps out of sight. When they've earned it, only their
+//! choices are left to add.
 
 use crate::{
     App,
@@ -10,6 +14,11 @@ use crate::{
     db::{self, Event},
     error::{Api, ApiError},
     teacher::{self, ask},
+};
+use axum::http::StatusCode;
+use club_core::{
+    course::{Course, Step, StepState},
+    tweak::{self, Tweak},
 };
 use std::{
     collections::HashMap,
@@ -20,6 +29,9 @@ use std::{
 const BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(90);
 const TRIES: u32 = 3;
+/// Early builds for one step. A plan that keeps changing shouldn't keep paying.
+const EARLY_TRIES: usize = 2;
+const LOOK_AGAIN: Duration = Duration::from_millis(250);
 const MAX_FILE: usize = 300_000;
 
 /// Code as it's being written, so the child can watch. Also marks which builds
@@ -142,6 +154,212 @@ fn check_file(html: &str) -> Result<(), String> {
     Ok(())
 }
 
+// ---- beginning early ----
+
+fn plan_of(s: &Step) -> String {
+    format!("{}\n{}", s.piece, s.concept)
+}
+
+/// What an early build is made from: the plan and the form. The teacher's own
+/// instructions, with the child's choices, come when it's finished.
+fn early_instructions(course: &Course, step: &Step) -> String {
+    let b = &course.brief;
+    let there: Vec<&str> = course
+        .steps
+        .iter()
+        .filter(|s| s.state == StepState::Built)
+        .map(|s| s.piece.as_str())
+        .collect();
+    let later: Vec<&str> = course
+        .steps
+        .iter()
+        .filter(|s| s.id != step.id && s.state != StepState::Built)
+        .map(|s| s.piece.as_str())
+        .collect();
+    [
+        (
+            "Build this one small piece, and nothing else",
+            step.piece.as_str(),
+        ),
+        ("Already in the game", &there.join("; ")),
+        ("The idea its core lines must show", &step.concept),
+        ("Why it needs that idea", &step.why),
+        (
+            "What the whole game will be one day, for its style only",
+            b.idea.trim(),
+        ),
+        ("One day it must", b.must_do.trim()),
+        ("One day it would be amazing if", b.amazing.trim()),
+        ("The child enjoys", b.enjoys.trim()),
+        ("Later pieces, so leave all of this out", &later.join("; ")),
+    ]
+    .iter()
+    .filter(|(_, text)| !text.is_empty())
+    .map(|(what, text)| format!("{what}: {text}"))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+fn drop_early(c: &rusqlite::Connection, mut b: db::Build) -> Api<()> {
+    b.status = "dropped".into();
+    db::save_build(c, &b, Some(""))?;
+    if let Some(mut e) = db::early(c, b.id)? {
+        e.base.clear();
+        db::save_early(c, &e)?;
+    }
+    Ok(())
+}
+
+/// Begins the piece they're learning for, unless that's been done. Drops ones
+/// that no longer fit. Gives the build to start.
+pub fn begin_early(
+    c: &rusqlite::Connection,
+    kid: i64,
+    course_id: i64,
+    course: &Course,
+) -> Api<Option<i64>> {
+    if course.building.is_some() {
+        return Ok(None);
+    }
+    let mut begun = 0;
+    let mut have = false;
+    for b in db::builds(c, course_id)? {
+        if !b.is_early() {
+            continue;
+        }
+        let Some(e) = db::early(c, b.id)? else {
+            continue;
+        };
+        let plan = course.step(b.step).map(plan_of);
+        let fits = e.version == course.version && plan.as_ref() == Some(&e.plan);
+        if course.current == Some(b.step) {
+            begun += 1;
+            have |= fits;
+        }
+        if !fits && matches!(b.status.as_str(), "writing" | "checking" | "ready") {
+            drop_early(c, b)?;
+        }
+    }
+    let Some(step) = course.now().filter(|s| s.state == StepState::Learning) else {
+        return Ok(None);
+    };
+    // Half the day's builds are kept for what they've earned.
+    if have || begun >= EARLY_TRIES || db::builds_today(c, kid)? >= teacher::DAILY_BUILDS / 2 {
+        return Ok(None);
+    }
+    let id = db::add_build(
+        c,
+        course_id,
+        step.id,
+        "early",
+        &early_instructions(course, step),
+    )?;
+    let base = match course.version {
+        Some(v) => db::tweaked_html(c, v)?,
+        None => String::new(),
+    };
+    db::save_early(
+        c,
+        &db::Early {
+            build: id,
+            version: course.version,
+            plan: plan_of(step),
+            base,
+            used_by: None,
+            keep: vec![],
+        },
+    )?;
+    Ok(Some(id))
+}
+
+/// Puts the child's changed lines into a file made from the project as it was.
+/// Gives back the ones that don't have one clear place to go.
+pub fn carry_over(file: &str, changes: Vec<(String, String)>) -> (String, Vec<(String, String)>) {
+    let mut lines: Vec<String> = file.split('\n').map(str::to_string).collect();
+    let mut left = vec![];
+    // Places are found first, so one change can't be mistaken for another.
+    let places: Vec<Option<usize>> = changes
+        .iter()
+        .map(|(before, _)| {
+            let mut at = (0..lines.len()).filter(|i| lines[*i].trim() == before);
+            at.next().filter(|_| at.next().is_none())
+        })
+        .collect();
+    for ((before, now), place) in changes.into_iter().zip(places) {
+        match place {
+            Some(i) => lines[i] = lines[i].replacen(&before, &now, 1),
+            None => left.push((before, now)),
+        }
+    }
+    (lines.join("\n"), left)
+}
+
+enum HeadStart {
+    /// There's nothing to wait for. It may have just been taken.
+    Go,
+    Wait(i64),
+}
+
+/// Gives a reward the early build of its step, if there's one that fits.
+fn take_early(c: &rusqlite::Connection, id: i64) -> Api<HeadStart> {
+    let mut reward = db::build(c, id)?;
+    if reward.kind != "reward" || reward.tries > 0 || !db::build_html(c, id)?.is_empty() {
+        return Ok(HeadStart::Go);
+    }
+    let (_, course) = db::course(c, reward.course_id)?;
+    for mut b in db::builds(c, reward.course_id)?.into_iter().rev() {
+        if !b.is_early() || b.step != reward.step {
+            continue;
+        }
+        let Some(mut e) = db::early(c, b.id)?.filter(|e| e.version == course.version) else {
+            continue;
+        };
+        match b.status.as_str() {
+            "writing" => return Ok(HeadStart::Wait(b.id)),
+            "checking" | "ready" => {}
+            _ => continue,
+        }
+        let now = match course.version {
+            Some(v) => db::tweaked_html(c, v)?,
+            None => String::new(),
+        };
+        let changes = tweak::changed_lines(&e.base, &now);
+        let (html, left) = carry_over(&db::build_html(c, b.id)?, changes.clone());
+        reward.idea = carry_over(&b.idea, changes).0;
+        db::save_build(c, &reward, Some(&html))?;
+        b.status = "used".into();
+        db::save_build(c, &b, Some(""))?;
+        e.base.clear();
+        e.used_by = Some(id);
+        e.keep = left;
+        db::save_early(c, &e)?;
+        break;
+    }
+    Ok(HeadStart::Go)
+}
+
+/// Waits for an early build that's nearly there, showing it being written.
+async fn head_start(app: &App, id: i64) -> Api<()> {
+    let give_up = tokio::time::Instant::now() + BUILD_TIMEOUT;
+    let mut waiting = 0;
+    while let HeadStart::Wait(early) = app.db.tx(|c| take_early(c, id))? {
+        if tokio::time::Instant::now() > give_up {
+            return app.db.tx(|c| {
+                let b = db::build(c, early)?;
+                drop_early(c, b)
+            });
+        }
+        if waiting != early {
+            waiting = early;
+            start(app, early); // In case nobody is working on it.
+        }
+        let text = app.drafts.text(early).unwrap_or_default();
+        app.drafts.with(|m| m.insert(id, text));
+        tokio::time::sleep(LOOK_AGAIN).await;
+    }
+    Ok(())
+}
+
 // ---- making it ----
 
 /// Works on a build in the background. Safe to call twice.
@@ -180,6 +398,11 @@ pub fn start(app: &App, id: i64) {
 
 /// Tries until there's something to test-run, or it's out of tries.
 async fn work(app: &App, id: i64) -> Api<i64> {
+    let kid = app
+        .db
+        .tx(|c| Ok(db::course(c, db::build(c, id)?.course_id)?.0))?;
+    app.changed(kid);
+    head_start(app, id).await?;
     loop {
         let (kid, build, job, base) = app.db.tx(|c| {
             let b = db::build(c, id)?;
@@ -187,16 +410,25 @@ async fn work(app: &App, id: i64) -> Api<i64> {
             let failed = db::build_html(c, id)?;
             let html = match course.version {
                 _ if !failed.is_empty() => failed,
-                Some(v) if b.kind != "demo" => db::build_html(c, v)?,
+                Some(v) if b.kind != "demo" => db::tweaked_html(c, v)?,
+                _ => String::new(),
+            };
+            let begun = db::early_behind(c, id)?;
+            let core = match course.version {
+                _ if begun.is_some() => b.idea.clone(),
+                Some(v) if b.kind != "demo" => db::build(c, v)?.idea,
                 _ => String::new(),
             };
             let job = BuildJob {
+                core,
                 kind: b.kind.clone(),
                 instructions: b.instructions.clone(),
                 age: course.brief.age,
                 title: course.title,
                 html: html.clone(),
                 errors: b.errors.clone(),
+                begun: begun.is_some(),
+                keep: begun.map(|e| e.keep).unwrap_or_default(),
             };
             Ok((kid, b, job, html))
         })?;
@@ -240,8 +472,11 @@ async fn work(app: &App, id: i64) -> Api<i64> {
             Ok(b) => {
                 app.db.tx(|c| {
                     let mut build = db::build(c, id)?;
+                    if build.status != "writing" {
+                        return Ok(()); // Dropped meanwhile.
+                    }
                     build.summary = b.summary;
-                    build.idea = b.idea;
+                    build.idea = if b.idea.is_empty() { job.core } else { b.idea };
                     build.status = "checking".into();
                     db::save_build(c, &build, Some(&b.html))
                 })?;
@@ -260,12 +495,15 @@ async fn work(app: &App, id: i64) -> Api<i64> {
 /// Notes what went wrong. True if there's another try left.
 fn problem(c: &rusqlite::Connection, id: i64, errors: Vec<String>) -> Api<bool> {
     let mut b = db::build(c, id)?;
+    if !matches!(b.status.as_str(), "writing" | "checking") {
+        return Ok(false); // Dropped meanwhile.
+    }
     b.tries += 1;
     b.errors = errors;
     let again = b.tries < TRIES;
     b.status = if again { "writing" } else { "failed" }.into();
     db::save_build(c, &b, None)?;
-    if !again && b.kind != "demo" {
+    if !again && b.is_piece() {
         let (_, mut course) = db::course(c, b.course_id)?;
         course.build_failed();
         db::save_course(c, b.course_id, &course)?;
@@ -301,7 +539,7 @@ pub fn checked(app: &App, kid: i64, id: i64, errors: Vec<String>) -> Api<()> {
         b.status = "ready".into();
         b.errors = vec![];
         db::save_build(c, &b, None)?;
-        if b.kind != "demo" {
+        if b.is_piece() {
             let (_, mut course) = db::course(c, b.course_id)?;
             course.built(b.step, id);
             db::save_course(c, b.course_id, &course)?;
@@ -323,13 +561,34 @@ pub fn checked(app: &App, kid: i64, id: i64, errors: Vec<String>) -> Api<()> {
     Ok(())
 }
 
+/// Keeps the changes a child has made to their project. Always the whole list,
+/// so an empty one puts everything back.
+pub fn tweak(app: &App, kid: i64, id: i64, tweaks: Vec<Tweak>) -> Api<()> {
+    app.db.tx(|c| {
+        teacher::need_active(c, kid)?;
+        let b = db::kids_build(c, kid, id)?;
+        let (_, course) = db::course(c, b.course_id)?;
+        if course.building.is_some() || course.version != Some(id) {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "Your project is changing right now. Try again when it's ready.",
+            ));
+        }
+        let html = tweak::apply(&db::build_html(c, id)?, &tweaks)?;
+        check_file(&html).map_err(|_| ApiError::bad("Web addresses don't work in here."))?;
+        db::save_tweaks(c, id, &tweaks)
+    })?;
+    app.changed(kid);
+    Ok(())
+}
+
 /// Puts an earlier save point back on screen.
 pub fn restore(app: &App, kid: i64, id: i64) -> Api<()> {
     app.db.tx(|c| {
         teacher::need_active(c, kid)?;
         let b = db::kids_build(c, kid, id)?;
         let (_, mut course) = db::course(c, b.course_id)?;
-        if b.kind == "demo" || b.status != "ready" {
+        if !b.is_piece() || b.status != "ready" {
             return Err(ApiError::bad("That isn't a save point."));
         }
         if course.building.is_some() {

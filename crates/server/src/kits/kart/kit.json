@@ -1,0 +1,16 @@
+{
+  "title": "Kart game", "view": "3d", "sky": "#9fd8ff", "ground": "#69b862",
+  "parts": [
+    { "name": "Kart", "icon": "🏎️", "looks": "A chunky red racing kart with a driver in a helmet", "does": "nothing special", "places": [{ "x": 0, "y": -24, "direction": 90 }] },
+    { "name": "Track", "icon": "🛣️", "looks": "A wide grey road in a loop, with white edges", "does": "nothing: it's a road", "places": [{ "x": 0, "y": 0, "direction": 0 }] },
+    { "name": "Cone", "icon": "🚧", "looks": "An orange traffic cone with a white stripe", "does": "wobble, fall over, stand up", "places": [{ "x": 0, "y": 24, "direction": 0 }] },
+    { "name": "Finish line", "icon": "🏁", "looks": "A black and white arch over the road", "does": "flash its banner", "places": [{ "x": -8, "y": -24, "direction": 90 }] }
+  ],
+  "ideas": [
+    "Make your kart move while you hold a key",
+    "Make it turn left and right",
+    "Make it slow down when it isn't touching the track",
+    "Make something happen when it hits the cone",
+    "Count laps, and win after three"
+  ]
+}

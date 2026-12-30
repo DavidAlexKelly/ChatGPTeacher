@@ -182,7 +182,8 @@ pub struct PlanStep {
     /// The step's number. Keep it for a step that's already in the plan. Give
     /// a new step a number that no step has had.
     pub id: u32,
-    /// The piece that gets built, in words that make them want it.
+    /// The one small new thing that gets built, in at most 12 words that make
+    /// them want it.
     pub piece: String,
     /// The one idea they learn to earn it.
     pub concept: String,
@@ -221,7 +222,8 @@ pub struct Lesson {
     /// For the mentor: what they said or did that shows it. Empty if not yet.
     pub evidence: String,
     /// Tells the builder exactly what to make for that step, including every
-    /// choice the child made. Empty when nothing should be built now.
+    /// choice the child made, in under 150 words. Only what's in the step's
+    /// piece. Empty when nothing should be built now.
     pub build: String,
     pub remember: Vec<NewMemory>,
     /// Numbers of remembered things that aren't true any more.
@@ -299,6 +301,9 @@ pub enum Build {
 /// Right answers needed before they can be said to understand an idea. Until
 /// then questions are ones to tap, so nobody faces a blank box straight away.
 pub const RIGHT_NEEDED: u32 = 2;
+/// Long descriptions mean big pieces, and then the game arrives all at once.
+const PIECE_WORDS: usize = 12;
+const BUILD_WORDS: usize = 150;
 const MAX_STEPS: usize = 30;
 const MAX_MEMORY: usize = 40;
 
@@ -405,6 +410,11 @@ impl Course {
             }
         };
         if build != Build::None {
+            if crate::text::word_count(&l.build) > BUILD_WORDS {
+                return no(format!(
+                    "That's too much to build at once. Ask for one new thing in under {BUILD_WORDS} words, and leave everything else for later steps."
+                ));
+            }
             if self.building.is_some() {
                 return no(
                     "The last build isn't finished yet. Leave build empty and carry on until it is.",
@@ -447,6 +457,13 @@ impl Course {
             }
             if p.piece.trim().is_empty() || p.concept.trim().is_empty() {
                 return no("Every step needs a piece and a concept.");
+            }
+            if crate::text::word_count(&p.piece) > PIECE_WORDS {
+                return no(format!(
+                    "Step {} is too big: \"{}\". Add one new thing in each step, in at most {PIECE_WORDS} words, and give the rest steps of their own.",
+                    p.id,
+                    p.piece.trim()
+                ));
             }
             let old = open
                 .iter()

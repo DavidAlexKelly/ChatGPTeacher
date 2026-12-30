@@ -4,6 +4,8 @@ pub mod builds;
 pub mod db;
 pub mod error;
 pub mod kid;
+pub mod kits;
+pub mod maker;
 pub mod mentor;
 pub mod run;
 pub mod seed;
@@ -14,7 +16,7 @@ use auth::{Limiter, Who};
 use axum::{
     Json, Router,
     extract::{ConnectInfo, DefaultBodyLimit, State},
-    http::{HeaderName, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     response::sse::{Event, KeepAlive, Sse},
     routing::{get, post},
 };
@@ -43,6 +45,7 @@ pub struct Inner {
     limiter: Limiter,
     busy: teacher::Busy,
     drafts: builds::Drafts,
+    maker: maker::Busy,
     events: broadcast::Sender<i64>,
 }
 
@@ -67,6 +70,7 @@ impl App {
             limiter: Limiter::default(),
             busy: teacher::Busy::default(),
             drafts: builds::Drafts::default(),
+            maker: maker::Busy::default(),
             events: broadcast::channel(256).0,
         }))
     }
@@ -99,6 +103,7 @@ pub fn router(app: App, web_dir: Option<PathBuf>, lib_dir: Option<PathBuf>) -> R
         .route("/me", get(me))
         .route("/events", get(events))
         .nest("/kid", kid::routes())
+        .nest("/kid/maker", maker::routes())
         .nest("/mentor", mentor::routes())
         .fallback(|| async { ApiError::missing("page") })
         .layer(SetResponseHeaderLayer::overriding(
@@ -121,11 +126,23 @@ pub fn router(app: App, web_dir: Option<PathBuf>, lib_dir: Option<PathBuf>) -> R
         SetResponseHeaderLayer::overriding(name, HeaderValue::from_static(v))
     };
     // These have a policy of their own, so they come after the general one.
-    let mut open = Router::new().route("/run", get(run::page));
+    let libs = lib_dir.clone();
+    let mut open =
+        Router::new().route(
+            "/run",
+            get(move |headers: HeaderMap| async move {
+                run::serve(run::page(libs.as_deref()), &headers)
+            }),
+        );
     if let Some(dir) = lib_dir {
         open = open.nest_service("/lib", run::libraries(&dir));
     }
     r.layer(set(header::CONTENT_SECURITY_POLICY, CSP))
+        // So a new version of the app is noticed at once.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-cache"),
+        ))
         .merge(open)
         .layer(set(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
         .layer(set(header::REFERRER_POLICY, "no-referrer"))

@@ -145,7 +145,7 @@ del _club_guard
   addEventListener('message', (e) => {
     if (e.source !== parent || typeof e.data?.html !== 'string') return
     const lib = new URL('/lib/', location.href).href
-    const imports = { three: lib + 'three/three.module.js', 'three/addons/': lib + 'three/addons/' }
+    const imports = Object.fromEntries(Object.entries(/*LIBRARIES*/ {}).map(([name, file]) => [name, lib + file]))
     const cfg = { id: e.data.id, test: e.data.test === true, lib }
     const safe = (x) => JSON.stringify(x).replace(/</g, '\\u003c')
     const html = e.data.html.replace(/^\s*<!doctype[^>]*>/i, '')

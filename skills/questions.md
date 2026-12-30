@@ -21,16 +21,16 @@ These are shapes, not lines to copy.
 
 ## What each idea needs
 
-Go over the basics that belong to the idea, whichever project it is:
+Go over the basics that belong to the idea, whichever game it is. When an idea is split over several steps, only go over the part that's new in this one:
 
 - **Variables:** what one is, giving it a name, its starting value, reading it, changing it, and adding to it compared with replacing it.
 - **Data types:** numbers, text (strings) and true/false (booleans), and why "5" and 5 behave differently.
 - **Decisions:** a check that's true or false, if, else, comparing (> < ===), and joining checks with and/or.
 - **Loops:** doing something again, how many times, and what makes it stop.
 - **Functions:** a named set of steps, running it, and giving it something to work with.
-- **Events:** waiting for a click or a key, and what runs when it comes.
+- **Inputs:** which key or tap the game is waiting for, checking for it with if, and what happens when it's held and when it's let go.
 - **Lists and objects:** keeping many things together, getting one out, and going through them all.
-- **Anything else,** such as networks or databases: what it is, its parts, what each part does, and what happens in order.
+- **Anything else,** such as gravity or hitting things: what it is, its parts, what each part does, and what happens in order.
 
 Each of these is several small questions, not one big one.
 

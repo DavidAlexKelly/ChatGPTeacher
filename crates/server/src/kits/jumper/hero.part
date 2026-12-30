@@ -1,0 +1,64 @@
+<about>
+{
+  "summary": "A small fox. Its legs move when it walks.",
+  "size": { "wide": 1.3, "long": 1, "tall": 1.7 },
+  "colours": { "fur": "#f3722c", "tummy": "#fff1e0", "scarf": "#277da1" },
+  "solid": false, "falls": true, "ground": false, "turns": "flip",
+  "blocks": [
+    { "id": "surprise", "says": "look surprised", "kind": "do", "held": false, "inputs": [], "tip": "Big eyes for a second." }
+  ]
+}
+</about>
+<code>
+export default {
+  // 50 dots make one step. 0, 0 is between the feet, and up is below zero.
+  draw(pen, me, { colours }) {
+    const step = Math.sin((me.data.walked ?? 0) * 5) * 9
+    const oval = (x, y, w, h, colour) => {
+      pen.fillStyle = colour
+      pen.beginPath()
+      pen.ellipse(x, y, w, h, 0, 0, 7)
+      pen.fill()
+    }
+    // Tail, legs, body.
+    pen.strokeStyle = colours.fur
+    pen.lineCap = 'round'
+    pen.lineWidth = 13
+    pen.beginPath()
+    pen.moveTo(-15, -22)
+    pen.quadraticCurveTo(-36, -20 - step / 2, -28, -44)
+    pen.stroke()
+    pen.lineWidth = 9
+    pen.beginPath()
+    pen.moveTo(-7, -14); pen.lineTo(-7 + step, -4)
+    pen.moveTo(8, -14); pen.lineTo(8 - step, -4)
+    pen.stroke()
+    oval(0, -26, 18, 19, colours.fur)
+    oval(4, -23, 11, 13, colours.tummy)
+    // Head and ears.
+    pen.fillStyle = colours.fur
+    pen.beginPath()
+    pen.moveTo(-14, -66); pen.lineTo(-11, -85); pen.lineTo(0, -72)
+    pen.lineTo(10, -85); pen.lineTo(17, -66)
+    pen.fill()
+    oval(2, -59, 21, 17, colours.fur)
+    oval(12, -54, 12, 9, colours.tummy)
+    oval(23, -57, 3.5, 3, '#22223b')
+    const eye = me.data.surprised > 0 ? 6 : 3
+    oval(6, -63, eye, eye, '#22223b')
+    if (eye > 3) oval(7, -64, 2, 2, '#ffffff')
+    pen.fillStyle = colours.scarf
+    pen.fillRect(-14, -45, 30, 8)
+    pen.fillRect(-22, -45, 10, 16)
+  },
+  animate(me, seconds) {
+    // Its legs move when it does.
+    me.data.walked = (me.data.walked ?? 0) + Math.abs(me.x - (me.data.at ?? me.x))
+    me.data.at = me.x
+    me.data.surprised = Math.max(0, (me.data.surprised ?? 0) - seconds)
+  },
+  blocks: {
+    surprise(me) { me.data.surprised = 1 },
+  },
+}
+</code>

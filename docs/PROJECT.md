@@ -30,6 +30,13 @@ These settle most design arguments:
 - The mentor screen "should just be there to track the childs progress, see what they are asking the AI about, see where they may be going wrong and to update the llm teachers instructions".
 - It should be an app that runs on all devices, including iPad and Android, built with Tauri, efficient on most hardware, and good looking.
 
+- "it would be better to break it down... for the variables lesson it would be good to maybe just setup the kart and then maybe we add the concept of inputs with if/else to start driving".
+- "for now lets strip back to a focus of just making a game". This narrows the wider aim above for now. The chart, map and Python libraries are still installed, but the builder isn't told about them.
+
+- "a kid would prompt what they want and the llm would create all the tools required for that game to be made but not put it together". This is Maker, the second way to make a game. [MAKER.md](MAKER.md) explains it.
+- After trying Maker: "it only makes the assets and then gives the basic if, when, loop etc commands and then users simply use those logic blocks and then within them write effects in free text", which the AI makes "more logical" and turns into code. **They changed their mind on the free text**, below.
+- "go back to the generated effect blocks. but make it so theres a space where you can describe a feature... the llm turns this into reusable individual (not complex or too specific) functions... adds those blocks to the catalog of blocks the user has which they can then use to build that feature but we never build it for them. just give the tools". This is how Maker works now.
+
 ### Designs the owner already rejected
 
 Don't bring these back:
@@ -39,10 +46,12 @@ Don't bring these back:
 | Version 1: eight fixed study stages with notes, quizzes, a talk and mentor approvals | "far too basic", and not what they wanted |
 | Websites only | Too narrow |
 | Separate web, games, Python and network "workshops" with fixed lesson blocks | "too constrained" |
-| The child writing most of the code | The AI should do the heavy lifting |
+| The child writing most of the code | The AI should do the heavy lifting. Maker is the one exception, at the owner's request: there the child joins the game up from blocks, but still never types code |
 | Mentors approving each step | Mentors track and steer |
 
 ## 2. How it works
+
+This is the guided way, called lessons. For the hands-off way, read [MAKER.md](MAKER.md). A child picks one each time they start a game, and can have several of both.
 
 1. **Define the project.** A form: the idea, what it must do, what would make it amazing, what they enjoy, age, and experience.
 2. **The AI plans.** Pieces to build, each paired with one concept worth learning. The child sees a simple path and can change it.
@@ -53,9 +62,12 @@ Don't bring these back:
 
 ### Fixed rules, enforced by code and not by the prompt
 
+- **The game grows one small thing at a time.** A piece is described in at most 12 words and its build in at most 150. A first kart game put a car, a track, a camera and a speedometer into the lesson on variables, so the child couldn't see what the idea had done. How to break a game down is in `skills/teacher.md`.
 - **Teach before asking.** No question on a concept until it has been explained and shown in at least three blocks, one of them code or a demo. No written answers until two are right.
 - **Known question types.** Every question is one of the types in `skills/questions.md`, filled in with the child's project.
-- **Learn first, then build.** No build until the child has got two questions on the concept right and the AI has judged that they understand it. Asking nicely doesn't skip it. Changes to something already built are allowed.
+- **The child can change the core of their project at any time.** The Code tab shows only the lines they've learned about, as plain logic: numbers, words, checks, and what happens on each path. `crates/core/src/tweak.rs` only lets like be swapped for like, so the code can't be broken or anything slipped in. Changes are kept beside the build, never in it, so they can be put back.
+- **Learn first, then build.** The child gets no piece until they've got two questions on the concept right and the AI has judged that they understand it. Asking nicely doesn't skip it. Changes to something already built are allowed.
+- **The next piece is begun early, so the reward comes quickly.** When a step's teaching starts, the server builds and tests an early version out of sight. Once it's earned, the builder only adds the child's choices. See "Beginning early" in `builds.rs`. It's thrown away if the plan or the project underneath it changes, and there are at most two for each step.
 - **It has to work.** The app test-runs everything the AI builds before the child sees it. Errors go back to the AI to fix.
 - **Nothing gets lost.** Every build is a save point.
 - **Computer science only.**
@@ -100,6 +112,11 @@ Don't bring these back:
 | `crates/core/src/safety.rs` | Word list for worrying messages |
 | `crates/server/src/teacher.rs` | A turn from start to finish: safety check, teacher, rules, checker, up to three tries |
 | `crates/server/src/builds.rs` | A build from start to finish: write, check the file, wait for the child's app to test it, up to three tries |
+| `crates/core/src/maker.rs`, `crates/server/src/maker.rs` | Maker: what a valid part and valid blocks are, and making parts and blocks, saving and helping |
+| `crates/core/src/tools.rs` | Maker: the rules that keep a made block small, general and free of logic |
+| `crates/server/src/kits/` | Maker's ready-made kits and hand-written blocks. The AI is shown them as examples |
+| `app/kits/maker.js` | Maker's engine. It runs the blocks and holds the parts together |
+| `app/src/maker/` | Maker's screens. `blocks.json` lists every built-in block, for the app, the server and the tests |
 | `crates/server/src/run.rs`, `run.html` | The sandbox page and its security policy. The script in `run.html` goes in front of every project |
 | `crates/server/src/{kid,mentor}.rs` | What each side can ask for |
 | `crates/server/src/{db,auth}.rs` | Storage and logins |
@@ -107,7 +124,7 @@ Don't bring these back:
 | `skills/teacher.md` | **The most important file.** How the AI teaches, approved by the owner. `teacher-format.md` is how its replies work, kept apart so the style can be edited safely |
 | `app/src/lib/sandbox.ts` | Adds time checks to loops, runs projects, and test-runs builds |
 | `app/src/kid/`, `app/src/mentor/` | The screens. `kid/Tester.svelte` runs new builds out of sight |
-| `app/e2e/` | `sandbox.spec.ts` tries hostile and broken projects, `club.spec.ts` the whole flow, `desktop.mjs` the real desktop app |
+| `app/e2e/` | `sandbox.spec.ts` tries hostile and broken projects, `club.spec.ts` the lessons, `maker-engine.spec.ts` and `maker.spec.ts` Maker, `desktop.mjs` the real desktop app |
 
 Version 1, the eight-stage study journal, is only in git history.
 
@@ -151,11 +168,17 @@ Then open http://127.0.0.1:8787. Demo logins: mentor `mentor` / `demo-mentor`, c
 - **Code in the sandbox can post to Tauri's message channel on a Mac.** Tauri refuses it, because each message needs a secret only the app's own page has. `desktop.mjs` checks this, so keep it when upgrading Tauri.
 - **Safari ignores security policy addresses without `http://` in a sandboxed page.** Chromium accepts them, so only a real WebKit test shows it.
 - **A frozen frame can freeze the whole app,** because they can share a process. That's why loops get a time check. Code made from strings with `eval` isn't covered.
-- **Import maps need Safari 16.4,** so 3D projects won't work on older iPads.
+- **Import maps need Safari 16.4,** so projects that use a library won't work on older iPads.
 - **TypeScript 7** doesn't work with `svelte-check` yet. Stay on 5.9.
 - **Playwright** is pinned to 1.63.0 to match one machine's installed browser. Elsewhere, run `npx playwright install chromium` once.
 - **`Client::from_env()` succeeds without a key.** `Claude::ready()` checks properly at startup.
+- **Libraries for projects** are listed in `app/scripts/libs.mjs`, which turns each into one file in `app/lib` and writes the names to `imports.json`. To add one: install it, add it there, tell the builder in `skills/builder.md`, and add a project to `sandbox.spec.ts`. Phaser stays on version 3, because the AI knows it better than 4.
+- **`app/kits/first-person.js` is ours.** A first-person game is mostly fiddly code that goes wrong in the same places: walls, taking the mouse, touch. Another kind of project that keeps going wrong could get a kit too.
 - **Python in the page:** the `pyodide` npm package loaded in about 2 seconds under Node here and is about 13 MB. It has no extra packages such as numpy.
+- **A Maker part must do nothing by itself.** The engine tests that before a child gets it. Without it the AI makes a kart that drives itself, and there's nothing left to do.
+- **A Maker part keeps the names of its moves for good,** because the child's blocks may use them. A new version that drops one is turned down.
+- **Browsers keep a library for a day.** So `run.rs` puts a version on each address, made from the file's date and size. Without it, a browser runs an old Maker engine with a new app.
+- **Blockly** draws the blocks. Its pictures and sounds are copied into `app/public/blockly` by `libs.mjs`, so nothing comes from the internet.
 - **Claude SDK:** stream anything over 21,333 `max_tokens`. Check `stop_reason` before using a reply.
 - **The API key in cloud sessions:** Claude Code's secure key form refuses Anthropic's own address. Run real-AI tests on the owner's computer, or let them add an environment variable and accept that commands in the session can read it.
 - **iPad, Mac and Windows apps** can't be built on Linux. Android can, but needs `dl.google.com`.

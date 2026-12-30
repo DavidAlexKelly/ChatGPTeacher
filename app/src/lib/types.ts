@@ -1,3 +1,5 @@
+import type { About, Feature, Kit, Make, Tool } from '../maker/types'
+
 export type StepState = 'todo' | 'learning' | 'understood' | 'built'
 export type BlockKind = 'say' | 'choose' | 'order' | 'match' | 'write' | 'code' | 'demo'
 export interface Answer { given: string[]; correct: boolean | null; reply: string }
@@ -20,12 +22,16 @@ export type Turn = { id: number } & (
 )
 export interface Step { id: number; piece: string; concept: string; why: string; state: StepState }
 export interface Save { id: number; step: number; kind: BuildKind; summary: string; idea: string; created: number }
+/** A child's own change to a build. Positions are in the file as it was built. */
+export interface Tweak { start: number; end: number; new: string }
 export interface Course {
   id: number; title: string; idea: string; steps: Step[]; current: number | null; finished: boolean
   /** The save point on screen. */
   version: number | null
+  /** What they've changed in it themselves. */
+  changes: Tweak[]
   turns: Turn[]; thinking: boolean
-  making: { id: number; step: number; kind: BuildKind; status: BuildStatus; tries: number } | null
+  making: { id: number; step: number; kind: BuildKind; status: BuildStatus; tries: number; begun?: boolean } | null
   to_check: { id: number; tries: number }[]
   saves: Save[]
 }
@@ -33,6 +39,10 @@ export interface KidState {
   kid: { nickname: string; paused: boolean }
   course: Course | null
   projects: { id: number; title: string; finished: boolean }[]
+  /** The newest opened Maker game, and all of them. */
+  make: Make | null
+  makes: { id: number; title: string }[]
+  open: 'lessons' | 'maker' | null
 }
 
 // ---- the mentor's side ----
@@ -41,6 +51,8 @@ export interface Kid { id: number; nickname: string; paused: boolean; code_expir
 export interface OverviewRow {
   kid: Kid; open_flags: number
   project: null | { title: string; steps: StepState[]; concept: string | null; piece: string | null; stuck: boolean; finished: boolean }
+  /** The Maker game, when that's what they have open. */
+  game: null | { title: string; ideas: string[] }
 }
 export interface FullStep extends Step { answers: number; wrong: number; evidence: string }
 export interface FullOption { text: string; pair: string; correct: boolean; reply: string }
@@ -66,8 +78,16 @@ export interface KidProject {
     memory: { id: number; kind: 'understands' | 'struggles' | 'enjoys'; text: string }[]
   }
 }
+export interface KidMake {
+  id: number; title: string
+  make: { idea: string; age: number; experience: 'none' | 'little' | 'lots'; kit: Kit | null }
+  /** Their blocks in words, and the ideas in them. */
+  blocks: string; ideas: string[]; asks: Feature[]; tools: Tool[]
+  parts: { id: number; wish: { name: string; icon: string; looks: string }; about: About | null; status: BuildStatus; errors: string[] }[]
+  talk: { id: number; who: 'child' | 'helper' | 'app'; said: { text: string; example: string[]; made: string; rev: number; seen: string }; status: 'waiting' | 'shown' | 'flagged' | 'blocked'; reason: string; created: number }[]
+}
 export interface KidDetail {
-  kid: Kid; projects: KidProject[]; notes: Note[]
+  kid: Kid; projects: KidProject[]; makes: KidMake[]; open: 'lessons' | 'maker' | null; notes: Note[]
   flags: { id: number; reason: string; excerpt: string; created: number; resolved: number | null }[]
   log: { mentor: string; what: string; detail: string; created: number }[]
   usage: { day: number; model: string; calls: number; input: number; cached: number; output: number }[]

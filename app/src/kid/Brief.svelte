@@ -11,8 +11,8 @@
   const experience = new Draft('brief:experience')
 
   const IDEAS = [
-    ['🎮', 'A game where '], ['🌍', 'A website about '], ['🧪', 'A simulation of '],
-    ['🗺️', 'A map that shows '], ['📡', 'A way to see how messages cross the internet'], ['🎨', 'A machine that draws '],
+    ['🏎️', 'A racing game with '], ['🏃', 'A jumping game where '], ['🎯', 'A first-person game where '],
+    ['🧩', 'A puzzle game about '], ['👾', 'A space game where '], ['🍪', 'A clicker game about '],
   ]
   const DONE = [['none', 'Never'], ['little', 'A little'], ['lots', 'A lot']]
   let box: HTMLTextAreaElement
@@ -31,15 +31,15 @@
 <main>
   <form class="stack" onsubmit={start}>
     <div>
-      <h1>{first ? 'What do you want to make?' : 'What do you want to make next?'}</h1>
-      <p class="soft">Anything you can make with a computer. You learn the ideas behind it, and each time you get one, the next piece gets built for you.</p>
+      <h1>{first ? 'What game do you want to make?' : 'What game do you want to make next?'}</h1>
+      <p class="soft">Any game you like. It starts small. Each time you learn an idea, the next piece gets built for you, and your game grows.</p>
     </div>
     <div class="ideas" role="group" aria-label="Ways to start">
       {#each IDEAS as [icon, text] (text)}<button type="button" class="small" onclick={() => { idea.v = text; box.focus() }}><span aria-hidden="true">{icon}</span> {text.trim()}{text.endsWith(' ') ? '…' : ''}</button>{/each}
     </div>
     <label>My idea <textarea class="big" bind:this={box} bind:value={idea.v} maxlength="1500" required placeholder="A game where you pick a knight or a wizard and…"></textarea></label>
     <div class="two">
-      <label>What must it do? <textarea bind:value={mustDo.v} maxlength="1500" placeholder="The things it can't be without"></textarea></label>
+      <label>What must it have? <textarea bind:value={mustDo.v} maxlength="1500" placeholder="The things it can't be without"></textarea></label>
       <label>What would make it amazing? <textarea bind:value={amazing.v} maxlength="1500" placeholder="Dream big"></textarea></label>
     </div>
     <label>What else do you enjoy? <input bind:value={enjoys.v} maxlength="1500" placeholder="Football, drawing, space…" /></label>

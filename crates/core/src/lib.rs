@@ -4,8 +4,12 @@
 //! nothing gets built before the idea behind it has been learned.
 
 pub mod course;
+pub mod maker;
+mod old;
 pub mod safety;
 pub mod text;
+pub mod tools;
+pub mod tweak;
 
 /// Something that isn't allowed, worded for whoever tried it.
 #[derive(Debug, Clone, PartialEq, Eq)]

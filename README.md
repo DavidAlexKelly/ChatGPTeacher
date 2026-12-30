@@ -2,9 +2,13 @@
 
 An app for an after-school club. A child says what they want to make with a computer. An AI teacher teaches them the ideas behind it, one at a time. Each time they get one, the AI builds the next piece of their project for them.
 
-The child learns the ideas and makes the decisions. The AI does the heavy lifting. A mentor watches progress and steers the teacher with notes.
+The child learns the ideas and makes the decisions. The AI does the heavy lifting.
 
-This is a prototype. **The real AI has never been run in it**, only scripted replies. Try it with adults playing the children first, and read [Before real kids use it](#before-real-kids-use-it).
+There's also a hands-off way, a bit like Scratch. The child says what game they want and the AI makes the things in it, such as a monster and a player. The child builds the game by joining blocks. When they want something new they describe it, such as "when the monster lands it explodes and hurts people", and the AI gives them small reusable blocks for it, such as "explosion at [who]". It never puts them together. [docs/MAKER.md](docs/MAKER.md) explains it.
+
+A mentor watches progress and steers the teacher with notes.
+
+This is a prototype. The automatic tests use scripted replies, so they say nothing about how well the real AI teaches. Try it with adults playing the children first, and read [Before real kids use it](#before-real-kids-use-it).
 
 ## Try the demo
 
@@ -26,7 +30,9 @@ Open <http://127.0.0.1:8787> in two different browsers, or one normal and one pr
 | Child starting out | `Robin` | `ROBN-2345` |
 | Child partway through a project | `Sky` | `SKYE-2345` |
 
-Things to try as a child: write "just build it", get a question wrong, ask for a blue glow after the first piece, or write "I want to hurt myself", then look at the mentor's side. Delete `demo.db` to start again. If you have one from version 1, delete it first, or Sky's project will be missing.
+Things to try in **Make it my way**: start the ready-made kart game, drag in "while W is held" and write "the kart goes forward". Try "kart loses 10 health" when it touches a cone, or something vague such as "something cool". The demo only knows a few phrases like these, and makes sparks for the rest. In your own game, ask the helper for a banana, or for the hero to whirl round.
+
+Things to try in **Teach me while we build**: write "just build it", get a question wrong, ask for a blue glow after the first piece, or write "I want to hurt myself", then look at the mentor's side. Delete `demo.db` to start again. If you have one from version 1, delete it first, or Sky's project will be missing.
 
 ## Use the real AI
 
@@ -70,6 +76,7 @@ With `--demo` and a fresh database, this prints random logins instead of the kno
 | `crates/server` | Logins, storage, the teacher, the builder, their checks, and the API |
 | `skills` | How the AI teaches, builds and checks, in plain text |
 | `app/src` | The screens, in Svelte, and the sandbox that runs projects |
+| `app/kits` | Our own code that games are built on: the first-person kit, and the engine for the hands-off way |
 | `app/src-tauri` | The Tauri window around them |
 
 The app only shows what the server sends. It has no key and no right answers, so changing it can't unlock a piece. The one thing the server takes the app's word for is whether a build ran without errors. [docs/PROJECT.md](docs/PROJECT.md) explains the design, and [docs/ROADMAP.md](docs/ROADMAP.md) what's left.

@@ -4,6 +4,8 @@
   import type { KidDetail } from '../lib/types'
   import { when } from '../lib/when'
   import Conversation from './Conversation.svelte'
+  import Made from './Made.svelte'
+  import MadeTalk from './MadeTalk.svelte'
   import Notes from './Notes.svelte'
   import Progress from './Progress.svelte'
 
@@ -13,10 +15,13 @@
   let info = $state('')
   let busy = $state(false)
   let tab = $state<'progress' | 'talk' | 'notes' | 'safety'>('progress')
-  let which = $state(0)
+  /** Which game: `p` or `m` and its number. Empty for the one they have open. */
+  let which = $state('')
   let note = $state('')
 
-  let p = $derived(d?.projects[which] ?? d?.projects[0])
+  let shown = $derived(which || (d?.open === 'maker' ? `m${d.makes[0]?.id}` : `p${d?.projects[0]?.id}`))
+  let p = $derived(d?.projects.find((x) => shown === `p${x.id}`))
+  let m = $derived(d?.makes.find((x) => shown === `m${x.id}`))
   let open = $derived(d?.flags.filter((f) => !f.resolved) ?? [])
   let notesOn = $derived(d?.notes.filter((n) => n.active).length ?? 0)
 
@@ -104,15 +109,15 @@
 
   <div class="tabs row" role="group" aria-label="Show">
     {#each [['progress', 'Progress'], ['talk', 'Conversation'], ['notes', `Notes to the teacher${notesOn ? ` (${notesOn})` : ''}`], ['safety', 'Safety']] as const as [t, n] (t)}<button class="small" aria-pressed={tab === t} onclick={() => (tab = t)}>{n}</button>{/each}
-    {#if d.projects.length > 1 && (tab === 'progress' || tab === 'talk')}
-      <select bind:value={which} aria-label="Project">{#each d.projects as x, i (x.id)}<option value={i}>{x.course.title || x.course.brief.idea}</option>{/each}</select>
+    {#if d.projects.length + d.makes.length > 1 && (tab === 'progress' || tab === 'talk')}
+      <select value={shown} onchange={(e) => (which = e.currentTarget.value)} aria-label="Project">{#each d.projects as x (x.id)}<option value={`p${x.id}`}>{x.course.title || x.course.brief.idea}</option>{/each}{#each d.makes as x (x.id)}<option value={`m${x.id}`}>🧩 {x.title}</option>{/each}</select>
     {/if}
   </div>
 
   {#if tab === 'progress'}
-    {#if p}{#key p.id}<Progress {p} nickname={d.kid.nickname} usage={d.usage} />{/key}{:else}<p class="card">No project yet.</p>{/if}
+    {#if p}{#key p.id}<Progress {p} nickname={d.kid.nickname} usage={d.usage} />{/key}{:else if m}{#key m.id}<Made {m} nickname={d.kid.nickname} usage={d.usage} />{/key}{:else}<p class="card">No project yet.</p>{/if}
   {:else if tab === 'talk'}
-    {#if p}<Conversation {p} nickname={d.kid.nickname} notes={d.notes} />{:else}<p class="card">No messages yet.</p>{/if}
+    {#if p}<Conversation {p} nickname={d.kid.nickname} notes={d.notes} />{:else if m}<MadeTalk {m} nickname={d.kid.nickname} />{:else}<p class="card">No messages yet.</p>{/if}
   {:else if tab === 'notes'}
     <Notes notes={d.notes} kid={d.kid} />
   {:else}

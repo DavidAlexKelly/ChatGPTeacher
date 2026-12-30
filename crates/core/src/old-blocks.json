@@ -1,0 +1,67 @@
+[
+  { "op": "start", "drawer": "When", "kind": "hat", "says": "when the game starts", "game": true, "tip": "Runs once, when you press Play." },
+  { "op": "always", "drawer": "When", "kind": "hat", "says": "all the time", "game": true, "tip": "Runs again and again while the game is playing, 30 times a second." },
+  { "op": "key", "drawer": "When", "kind": "hat", "says": "when [key] is pressed", "in": { "key": { "type": "key", "start": "space" } }, "game": true, "tip": "Runs once each time the key goes down. For holding a key, use “all the time” and an if." },
+  { "op": "tapped", "drawer": "When", "kind": "hat", "says": "when I am tapped", "tip": "Runs once each time you tap or click this part." },
+  { "op": "touch", "drawer": "When", "kind": "hat", "says": "when I touch [part]", "in": { "part": { "type": "part" } }, "tip": "Runs once each time they start to touch." },
+  { "op": "copied", "drawer": "When", "kind": "hat", "says": "when I am copied", "tip": "Runs once in each new copy." },
+
+  { "op": "if", "drawer": "If", "kind": "do", "says": "if [test]", "in": { "test": { "type": "ask" } }, "sub": ["then"], "game": true, "tip": "Only does what's inside when the check is true." },
+  { "op": "ifelse", "drawer": "If", "kind": "do", "says": "if [test]", "in": { "test": { "type": "ask" } }, "sub": ["then", "else"], "game": true, "tip": "Does the first part when the check is true, or else the second part." },
+  { "op": "held", "drawer": "If", "kind": "ask", "says": "[key] is held", "in": { "key": { "type": "key", "start": "w" } }, "game": true, "tip": "True while the key is down." },
+  { "op": "touching", "drawer": "If", "kind": "ask", "says": "touching [part]", "in": { "part": { "type": "part" } }, "tip": "True while this part is touching or on top of the other one." },
+  { "op": "facing", "drawer": "If", "kind": "ask", "says": "facing [part]", "in": { "part": { "type": "part" } }, "tip": "True when this part is pointing at the other one." },
+  { "op": "grounded", "drawer": "If", "kind": "ask", "says": "on the ground", "views": ["side", "3d"], "tip": "True when this part is standing on something." },
+  { "op": "compare", "drawer": "If", "kind": "ask", "says": "[a] [sign] [b]", "in": { "a": { "type": "any", "start": 0 }, "sign": { "type": "pick", "options": [["=", "="], [">", "is more than"], ["<", "is less than"]] }, "b": { "type": "any", "start": 10 } }, "game": true, "tip": "Compares two things." },
+  { "op": "both", "drawer": "If", "kind": "ask", "says": "[a] and [b]", "in": { "a": { "type": "ask" }, "b": { "type": "ask" } }, "game": true, "tip": "True when both are true." },
+  { "op": "either", "drawer": "If", "kind": "ask", "says": "[a] or [b]", "in": { "a": { "type": "ask" }, "b": { "type": "ask" } }, "game": true, "tip": "True when at least one is true." },
+  { "op": "not", "drawer": "If", "kind": "ask", "says": "not [a]", "in": { "a": { "type": "ask" } }, "game": true, "tip": "Turns true into false, and false into true." },
+  { "op": "yes", "drawer": "If", "kind": "ask", "says": "[value]", "in": { "value": { "type": "pick", "options": [["yes", "yes (true)"], ["no", "no (false)"]] } }, "game": true, "tip": "Just true, or just false. Good for putting in a variable." },
+
+  { "op": "repeat", "drawer": "Repeat", "kind": "do", "says": "repeat [times] times", "in": { "times": { "type": "number", "start": 5 } }, "sub": ["do"], "game": true, "tip": "Does what's inside that many times." },
+  { "op": "until", "drawer": "Repeat", "kind": "do", "says": "repeat until [test]", "in": { "test": { "type": "ask" } }, "sub": ["do"], "game": true, "tip": "Keeps going until the check is true." },
+  { "op": "wait", "drawer": "Repeat", "kind": "do", "says": "wait [seconds] seconds", "in": { "seconds": { "type": "number", "start": 1 } }, "game": true, "tip": "Pauses these blocks. Everything else carries on." },
+
+  { "op": "forward", "drawer": "Move", "kind": "do", "says": "go forward by [steps]", "in": { "steps": { "type": "number", "start": 0.2 } }, "tip": "Moves the way it's pointing." },
+  { "op": "turn", "drawer": "Move", "kind": "do", "says": "turn by [degrees] degrees", "in": { "degrees": { "type": "number", "start": 15 } }, "tip": "Turns right. A number below 0 turns left." },
+  { "op": "point", "drawer": "Move", "kind": "do", "says": "point to [degrees] degrees", "in": { "degrees": { "type": "number", "start": 90 } }, "tip": "0 is up or away, 90 is right, 180 is down or back, 270 is left." },
+  { "op": "towards", "drawer": "Move", "kind": "do", "says": "point at [part]", "in": { "part": { "type": "part" } }, "tip": "Turns to look at the nearest one." },
+  { "op": "goto", "drawer": "Move", "kind": "do", "says": "go to x [x] y [y]", "in": { "x": { "type": "number", "start": 0 }, "y": { "type": "number", "start": 0 } }, "tip": "Jumps straight there. x goes across, y goes up or away." },
+  { "op": "movex", "drawer": "Move", "kind": "do", "says": "change x by [amount]", "in": { "amount": { "type": "number", "start": 1 } }, "tip": "Moves right. A number below 0 moves left." },
+  { "op": "movey", "drawer": "Move", "kind": "do", "says": "change y by [amount]", "in": { "amount": { "type": "number", "start": 1 } }, "tip": "Moves up or away. A number below 0 moves down or back." },
+  { "op": "raise", "drawer": "Move", "kind": "do", "says": "change height by [amount]", "in": { "amount": { "type": "number", "start": 1 } }, "views": ["3d"], "tip": "Goes up. A number below 0 goes down." },
+  { "op": "of", "drawer": "Move", "kind": "number", "says": "[what] of [part]", "in": { "what": { "type": "pick", "options": [["x", "x"], ["y", "y"], ["direction", "direction"], ["speed", "speed"], ["size", "size"]] }, "part": { "type": "part", "me": true } }, "game": true, "tip": "Finds something out about a part." },
+  { "op": "distance", "drawer": "Move", "kind": "number", "says": "distance to [part]", "in": { "part": { "type": "part" } }, "tip": "How far away the nearest one is." },
+
+  { "op": "say", "drawer": "Look", "kind": "do", "says": "say [words] for [seconds] seconds", "in": { "words": { "type": "any", "start": "Hello!" }, "seconds": { "type": "number", "start": 2 } }, "tip": "Shows a speech bubble." },
+  { "op": "show", "drawer": "Look", "kind": "do", "says": "show", "tip": "Makes it visible again." },
+  { "op": "hide", "drawer": "Look", "kind": "do", "says": "hide", "tip": "Makes it invisible. Hidden parts can't be touched." },
+  { "op": "size", "drawer": "Look", "kind": "do", "says": "set size to [percent] %", "in": { "percent": { "type": "number", "start": 150 } }, "tip": "100 is its normal size." },
+  { "op": "grow", "drawer": "Look", "kind": "do", "says": "change size by [percent] %", "in": { "percent": { "type": "number", "start": 10 } }, "tip": "A number below 0 makes it smaller." },
+  { "op": "glow", "drawer": "Look", "kind": "do", "says": "glow [colour]", "in": { "colour": { "type": "pick", "options": [["none", "not at all"], ["red", "red"], ["orange", "orange"], ["yellow", "yellow"], ["lime", "green"], ["cyan", "light blue"], ["blue", "blue"], ["magenta", "pink"]], "start": "yellow" } }, "tip": "Lights it up." },
+  { "op": "sparkle", "drawer": "Look", "kind": "do", "says": "burst of [colour] bits", "in": { "colour": { "type": "pick", "options": [["gold", "gold"], ["red", "red"], ["white", "white"], ["lime", "green"], ["cyan", "light blue"], ["magenta", "pink"], ["saddlebrown", "brown"]] } }, "tip": "Throws little bits into the air." },
+
+  { "op": "sum", "drawer": "Numbers", "kind": "number", "says": "[a] [sign] [b]", "in": { "a": { "type": "number", "start": 1 }, "sign": { "type": "pick", "options": [["+", "+"], ["-", "−"], ["*", "×"], ["/", "÷"]] }, "b": { "type": "number", "start": 1 } }, "game": true, "tip": "Works out a sum." },
+  { "op": "random", "drawer": "Numbers", "kind": "number", "says": "random from [a] to [b]", "in": { "a": { "type": "number", "start": 1 }, "b": { "type": "number", "start": 10 } }, "game": true, "tip": "A surprise number each time." },
+  { "op": "timer", "drawer": "Numbers", "kind": "number", "says": "seconds since start", "game": true, "tip": "How long the game has been going." },
+
+  { "op": "set", "drawer": "Variables", "kind": "do", "says": "set [var] to [value]", "in": { "var": { "type": "var" }, "value": { "type": "any", "start": 0 } }, "game": true, "tip": "Puts something in the box, instead of what was there." },
+  { "op": "change", "drawer": "Variables", "kind": "do", "says": "change [var] by [amount]", "in": { "var": { "type": "var" }, "amount": { "type": "number", "start": 1 } }, "game": true, "tip": "Adds to the number in the box." },
+  { "op": "get", "drawer": "Variables", "kind": "value", "says": "[var]", "in": { "var": { "type": "var" } }, "game": true, "tip": "What's in the box right now." },
+  { "op": "reveal", "drawer": "Variables", "kind": "do", "says": "show [var] on screen", "in": { "var": { "type": "var" } }, "game": true, "tip": "Good for a score." },
+
+  { "op": "trick", "drawer": "My blocks", "kind": "hat", "says": "to do [trick]", "in": { "trick": { "type": "trick" } }, "game": true, "tip": "Everything under here happens when you use your block." },
+  { "op": "do", "drawer": "My blocks", "kind": "do", "says": "do [trick]", "in": { "trick": { "type": "trick" } }, "game": true, "tip": "Runs the block you made." },
+
+  { "op": "copy", "drawer": "Copies", "kind": "do", "says": "copy [part] to x [x] y [y]", "in": { "part": { "type": "part", "me": true }, "x": { "type": "number", "start": 0 }, "y": { "type": "number", "start": 0 } }, "game": true, "tip": "Makes another one, there." },
+  { "op": "copyhere", "drawer": "Copies", "kind": "do", "says": "copy [part] to where I am", "in": { "part": { "type": "part" } }, "tip": "Makes another one here, pointing the same way. Good for throwing things." },
+  { "op": "remove", "drawer": "Copies", "kind": "do", "says": "remove me", "tip": "Takes this one out of the game until it starts again." },
+  { "op": "count", "drawer": "Copies", "kind": "number", "says": "how many [part]", "in": { "part": { "type": "part", "me": true } }, "game": true, "tip": "How many are in the game right now." },
+
+  { "op": "sound", "drawer": "Game", "kind": "do", "says": "play sound [sound]", "in": { "sound": { "type": "pick", "options": [["pop", "pop"], ["coin", "coin"], ["boing", "boing"], ["whoosh", "whoosh"], ["zap", "zap"], ["crash", "crash"], ["beep", "beep"], ["cheer", "cheer"], ["sad", "sad"]] } }, "game": true, "tip": "Plays a short sound." },
+  { "op": "camera", "drawer": "Game", "kind": "do", "says": "camera follows me from [where]", "in": { "where": { "type": "pick", "options": [["behind", "behind"], ["above", "above"], ["eyes", "my eyes"]] } }, "views": ["3d"], "tip": "Moves the camera with this part." },
+  { "op": "follow", "drawer": "Game", "kind": "do", "says": "camera follows me", "views": ["side", "top"], "tip": "Moves the camera with this part." },
+  { "op": "win", "drawer": "Game", "kind": "do", "says": "win and say [words]", "in": { "words": { "type": "any", "start": "You win!" } }, "game": true, "tip": "Ends the game happily." },
+  { "op": "lose", "drawer": "Game", "kind": "do", "says": "game over and say [words]", "in": { "words": { "type": "any", "start": "Game over!" } }, "game": true, "tip": "Ends the game." },
+  { "op": "again", "drawer": "Game", "kind": "do", "says": "start the game again", "game": true, "tip": "Puts everything back and starts from the beginning." }
+]

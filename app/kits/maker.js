@@ -1,0 +1,1468 @@
+// The engine behind Maker. It holds the parts of a game together and runs the
+// child's logic blocks, which arrive as plain data. Two things in here are code
+// the AI writes: the parts (skills/parts.md), and what the child wrote in their
+// blocks (skills/blocks.md). The app outside sends messages in, and hears back.
+// See app/src/maker/Stage.svelte.
+const STEP = 1 / 30
+const MOST_COPIES = 150
+const MOST_OPS = 20_000
+const MOST_LATER = 500
+const MOST_PAIRS = 600
+const GRAVITY = 20
+const FAST = 60
+const NEAR = 0.15
+const DOTS = 50 // How many of a drawing's dots make one step.
+const HELD_TRIES = 20
+const LISTED = new Set(['hit', 'apart', 'touching', 'near'])
+const RAD = Math.PI / 180
+
+const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
+const num = (v) => { const n = typeof v === 'boolean' ? Number(v) : Number(v); return Number.isFinite(n) ? n : 0 }
+const tidy = (v) => (typeof v === 'number' ? String(Math.round(v * 100) / 100) : v === true ? 'yes' : v === false ? 'no' : String(v ?? ''))
+const turned = (x, y, deg) => { const [s, c] = [Math.sin(deg * RAD), Math.cos(deg * RAD)]; return [x * c + y * s, -x * s + y * c] }
+const keyName = (e) => ({ ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'enter' })[e.key] ?? (e.key.length === 1 ? e.key.toLowerCase() : '')
+const KEY_SIGNS = { space: '␣', up: '▲', down: '▼', left: '◀', right: '▶', enter: '⏎' }
+
+// ---- sounds ----
+
+let audio
+const TUNES = {
+  pop: [[500, 0.07, 'sine', 180]], coin: [[990, 0.07, 'square', 990], [1320, 0.2, 'square', 1320]], boing: [[180, 0.25, 'sine', 620]],
+  whoosh: [[900, 0.35, 'noise', 200]], zap: [[1400, 0.18, 'sawtooth', 120]], crash: [[400, 0.45, 'noise', 60]], beep: [[660, 0.12, 'square', 660]],
+  cheer: [[523, 0.12, 'triangle', 523], [659, 0.12, 'triangle', 659], [784, 0.12, 'triangle', 784], [1047, 0.35, 'triangle', 1047]],
+  sad: [[392, 0.2, 'triangle', 370], [330, 0.2, 'triangle', 311], [262, 0.45, 'triangle', 200]],
+}
+const heard = new Map()
+function sound(name) {
+  // Five towers falling at once make one crash, not one five times as loud.
+  if (performance.now() - (heard.get(name) ?? -99) < 25) return
+  heard.set(name, performance.now())
+  try {
+    audio ??= new AudioContext()
+    if (audio.state === 'suspended') void audio.resume()
+    let at = audio.currentTime
+    for (const [from, long, shape, to] of TUNES[name] ?? TUNES.pop) {
+      const gain = audio.createGain()
+      gain.gain.setValueAtTime(shape === 'square' ? 0.05 : 0.14, at)
+      gain.gain.exponentialRampToValueAtTime(0.001, at + long)
+      gain.connect(audio.destination)
+      let source
+      if (shape === 'noise') {
+        source = audio.createBufferSource()
+        source.buffer = audio.createBuffer(1, audio.sampleRate * long, audio.sampleRate)
+        const data = source.buffer.getChannelData(0)
+        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+        const filter = audio.createBiquadFilter()
+        filter.frequency.setValueAtTime(from * 3, at)
+        filter.frequency.exponentialRampToValueAtTime(to * 3, at + long)
+        source.connect(filter).connect(gain)
+      } else {
+        source = audio.createOscillator()
+        source.type = shape
+        source.frequency.setValueAtTime(from, at)
+        source.frequency.exponentialRampToValueAtTime(to, at + long)
+        source.connect(gain)
+      }
+      source.start(at)
+      source.stop(at + long)
+      at += long * 0.8
+    }
+  } catch { /* A game without sound is still a game. */ }
+}
+
+// ---- drawing ----
+
+const canvasOf = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h })
+
+async function make3d(home, kit) {
+  const THREE = await import('three')
+  const renderer = new THREE.WebGLRenderer({ antialias: true })
+  renderer.shadowMap.enabled = true
+  home.append(renderer.domElement)
+  const scene = new THREE.Scene()
+  const sky = new THREE.Color(kit.sky)
+  scene.background = sky
+  scene.fog = new THREE.Fog(sky, 90, 260)
+  scene.add(new THREE.HemisphereLight('#ffffff', kit.ground, 2.2))
+  const sun = new THREE.DirectionalLight('#fff4e0', 2.4)
+  sun.castShadow = true
+  sun.shadow.mapSize.set(1024, 1024)
+  Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 32, bottom: -32, near: 1, far: 140 })
+  scene.add(sun, sun.target)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: kit.ground }))
+  floor.rotation.x = -Math.PI / 2
+  floor.position.y = -0.03
+  floor.receiveShadow = true
+  scene.add(floor)
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 40), new THREE.MeshBasicMaterial({ color: '#ffc53d', depthTest: false, transparent: true }))
+  ring.rotation.x = -Math.PI / 2
+  ring.renderOrder = 9
+  ring.visible = false
+  scene.add(ring)
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 500)
+  const ray = new THREE.Raycaster()
+  const level = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
+  const spot = new THREE.Vector3()
+  const want = new THREE.Vector3()
+  const seen = new THREE.Vector3()
+  let jump = true
+  // Little bits in the air.
+  const MOST_BITS = 400
+  const bits = []
+  const dots = new THREE.BufferGeometry()
+  dots.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MOST_BITS * 3), 3))
+  dots.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MOST_BITS * 3), 3))
+  const cloud = new THREE.Points(dots, new THREE.PointsMaterial({ size: 0.28, vertexColors: true }))
+  cloud.frustumCulled = false
+  scene.add(cloud)
+
+  function aim(px, py) {
+    camera.updateMatrixWorld()
+    ray.setFromCamera(new THREE.Vector2((px / innerWidth) * 2 - 1, 1 - (py / innerHeight) * 2), camera)
+  }
+  return {
+    canvas: renderer.domElement,
+    resize() {
+      renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+      renderer.setSize(innerWidth, innerHeight)
+      camera.aspect = innerWidth / Math.max(1, innerHeight)
+      camera.updateProjectionMatrix()
+    },
+    /** Throws when the part's look is broken. */
+    build(kind, colours) {
+      const group = new THREE.Group()
+      const parts = {}
+      const look = kind.code.look({ THREE, colours, parts, canvas: canvasOf })
+      if (!look?.isObject3D) throw new Error("look() must return a Three.js object")
+      group.add(look)
+      group.traverse((o) => {
+        if (o.isLight || o.isCamera) throw new Error('look() must not add lights or cameras')
+        if (o.isMesh) { o.castShadow = !kind.about.ground; o.receiveShadow = true }
+      })
+      return { group, parts }
+    },
+    measure(group) {
+      let triangles = 0
+      group.traverse((o) => { if (o.geometry) triangles += ((o.geometry.index ?? o.geometry.attributes.position)?.count ?? 0) / 3 * (o.count ?? 1) })
+      group.updateMatrixWorld(true)
+      const s = new THREE.Box3().setFromObject(group).getSize(new THREE.Vector3())
+      return { wide: s.x, tall: s.y, long: s.z, triangles }
+    },
+    /** How it looks right now, written down. */
+    looks(it) {
+      const said = []
+      it.model.group.children[0].traverse((o) => {
+        said.push(o.visible, ...[...o.position, ...o.quaternion, ...o.scale].map((n) => (typeof n === 'number' ? n.toFixed(3) : n)))
+        for (const m of [o.material].flat()) if (m) said.push(m.color?.getHex(), m.emissive?.getHex(), m.opacity, m.visible)
+      })
+      return said.join()
+    },
+    add(it) { scene.add(it.model.group); this.place(it, 1) },
+    drop(it) {
+      scene.remove(it.model.group)
+      it.model.group.traverse((o) => { o.geometry?.dispose(); for (const m of [o.material].flat()) { m?.map?.dispose(); m?.dispose?.() } })
+    },
+    place(it, part) {
+      const { me, was, model } = it
+      const at = (k) => was[k] + (me[k] - was[k]) * part
+      let spin = me.direction - was.direction
+      spin = ((spin + 540) % 360) - 180
+      model.group.position.set(at('x'), at('height') + (it.kind.about.ground ? 0.01 : 0), -at('y'))
+      model.group.rotation.y = -(was.direction + spin * part) * RAD
+      model.group.scale.setScalar(Math.max(0.01, me.size))
+      model.group.visible = me.visible && it !== this.eyes
+      if (it.lit !== me.glow) {
+        it.lit = me.glow
+        model.group.traverse((o) => { for (const m of [o.material].flat()) if (m?.emissive) {
+          m.userData.was ??= m.emissive.getHex()
+          if (me.glow) m.emissive.set(me.glow).multiplyScalar(0.6)
+          else m.emissive.setHex(m.userData.was)
+        } })
+      }
+    },
+    burst(it, colour, much = 24) {
+      const c = new THREE.Color(colour)
+      const p = it.model.group.position
+      for (let i = 0; i < much; i++) {
+        if (bits.length >= MOST_BITS) bits.shift()
+        const a = Math.random() * 7
+        bits.push({ x: p.x, y: p.y + 0.5 * it.kind.about.size.tall * it.me.size, z: p.z, u: Math.cos(a) * 4 * Math.random(), v: 3 + Math.random() * 5, w: Math.sin(a) * 4 * Math.random(), c, life: 0.9 })
+      }
+    },
+    draw(seconds, view) {
+      const { focus, how, still, zoom, all } = view
+      this.eyes = !still && how === 'eyes' ? focus : null
+      if (focus) {
+        const p = focus.model.group.position
+        const { wide, long, tall } = focus.kind.about.size
+        const big = Math.max(wide, long, tall) * focus.me.size
+        const back = -focus.model.group.rotation.y
+        spot.set(p.x, p.y + tall * focus.me.size * 0.5, p.z)
+        if (still || !how) {
+          const far = clamp(big * (focus.kind.about.ground ? 1.05 : 3.6), 9, 130) * zoom
+          want.set(spot.x + view.pan.x, spot.y + far * 0.72, spot.z - view.pan.y + far * 0.8)
+          spot.x += view.pan.x
+          spot.z -= view.pan.y
+        } else if (how === 'behind') {
+          want.set(p.x - Math.sin(back) * (big * 1.4 + 4), p.y + big * 0.6 + 1.8, p.z + Math.cos(back) * (big * 1.4 + 4))
+          spot.set(p.x + Math.sin(back) * 4, p.y + 0.8, p.z - Math.cos(back) * 4)
+        } else if (how === 'above') want.set(p.x, p.y + 26, p.z + 7)
+        else {
+          want.set(p.x, p.y + tall * focus.me.size * 0.9, p.z)
+          spot.set(p.x + Math.sin(back) * 10, want.y - 0.4, p.z - Math.cos(back) * 10)
+        }
+        const ease = jump || how === 'eyes' ? 1 : 1 - Math.exp(-7 * seconds)
+        camera.position.lerp(want, ease)
+        seen.lerp(spot, ease)
+        jump = false
+        camera.lookAt(seen)
+        sun.position.set(seen.x + 25, 55, seen.z + 20)
+        sun.target.position.copy(seen)
+      } else if (!all.length) { camera.position.set(0, 9, 14); camera.lookAt(0, 0, 0); jump = true }
+      const { picked } = view
+      ring.visible = still && !!picked
+      if (ring.visible) {
+        const { wide, long } = picked.kind.about.size
+        ring.position.copy(picked.model.group.position).setY(0.06)
+        ring.scale.setScalar(Math.max(wide, long) * picked.me.size * 0.62 + 0.2)
+      }
+      const pos = dots.attributes.position
+      const col = dots.attributes.color
+      for (let i = bits.length - 1; i >= 0; i--) {
+        const b = bits[i]
+        b.life -= seconds
+        if (b.life <= 0) { bits.splice(i, 1); continue }
+        b.v -= 14 * seconds
+        b.x += b.u * seconds; b.y = Math.max(0.05, b.y + b.v * seconds); b.z += b.w * seconds
+      }
+      bits.forEach((b, i) => { pos.setXYZ(i, b.x, b.y, b.z); col.setXYZ(i, b.c.r, b.c.g, b.c.b) })
+      dots.setDrawRange(0, bits.length)
+      pos.needsUpdate = col.needsUpdate = true
+      renderer.render(scene, camera)
+    },
+    cut() { jump = true },
+    pick(px, py, all) {
+      aim(px, py)
+      const hit = ray.intersectObjects(all.filter((i) => i.me.visible).map((i) => i.model.group), true)[0]
+      let o = hit?.object
+      while (o && !all.some((i) => i.model.group === o)) o = o.parent
+      return o ? all.find((i) => i.model.group === o) : null
+    },
+    ground(px, py) {
+      aim(px, py)
+      const p = ray.ray.intersectPlane(level, new THREE.Vector3())
+      return p && { x: p.x, y: -p.z }
+    },
+    onScreen(it) {
+      const v = it.model.group.position.clone()
+      v.y += it.kind.about.size.tall * it.me.size + 0.3
+      v.project(camera)
+      return v.z > 1 ? null : { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight }
+    },
+  }
+}
+
+function make2d(home, kit) {
+  const canvas = canvasOf(1, 1)
+  home.append(canvas)
+  const pen = canvas.getContext('2d')
+  const side = kit.view === 'side'
+  const eye = { x: 0, y: side ? 5 : 0 }
+  let scale = 40
+  // How far the picture moves over while setting up, to show the picked part.
+  const over = { x: 0, y: 0 }
+  let jump = true
+  let sharp = 1
+  const bits = []
+  const X = (x) => canvas.width / sharp / 2 + (x - eye.x) * scale
+  const Y = (y) => canvas.height / sharp / 2 - (y - eye.y) * scale
+  function paint(p, it, x, y, dir) {
+    const { me, kind } = it
+    p.save()
+    p.translate(x, y)
+    const s = (scale / DOTS) * Math.max(0.01, me.size)
+    p.scale(s, s)
+    if (kind.about.turns === 'spin') p.rotate(dir * RAD)
+    else if (kind.about.turns === 'flip' && ((dir % 360) + 360) % 360 > 180) p.scale(-1, 1)
+    if (me.glow) { p.shadowColor = me.glow; p.shadowBlur = 25 * sharp }
+    try { kind.code.draw(p, me, it.model) } finally { p.restore() }
+  }
+  return {
+    canvas,
+    resize() {
+      sharp = Math.min(devicePixelRatio, 2)
+      canvas.width = innerWidth * sharp
+      canvas.height = innerHeight * sharp
+      canvas.style.cssText = 'width:100%;height:100%;display:block'
+    },
+    build(kind, colours) {
+      if (typeof kind.code.draw !== 'function') throw new Error('The part has no draw()')
+      return { colours, parts: {}, canvas: canvasOf }
+    },
+    measure: () => null,
+    /** Everything it draws, written down. */
+    looks(it) {
+      const said = []
+      const real = canvasOf(300, 300).getContext('2d')
+      const spy = new Proxy(real, {
+        get: (t, k) => (typeof t[k] === 'function' ? (...a) => { said.push(k, ...a.map((x) => (typeof x === 'object' ? 'o' : typeof x === 'number' ? x.toFixed(2) : x))); return t[k](...a) } : t[k]),
+        set: (t, k, v) => { said.push(k, typeof v === 'object' ? 'o' : v); t[k] = v; return true },
+      })
+      const old = it.me.glow
+      it.me.glow = null
+      paint(spy, it, 150, 150, it.me.direction)
+      it.me.glow = old
+      return said.join()
+    },
+    add() {}, drop() {}, place() {},
+    burst(it, colour, much = 24) {
+      const up = side ? it.kind.about.size.tall * it.me.size * 0.5 : 0
+      for (let i = 0; i < much; i++) {
+        if (bits.length > 400) bits.shift()
+        const a = Math.random() * 7
+        const f = 2 + Math.random() * 5
+        bits.push({ x: it.me.x, y: it.me.y + up, u: Math.cos(a) * f, v: Math.sin(a) * f + (side ? 3 : 0), colour, life: 0.8 })
+      }
+    },
+    draw(seconds, view, part) {
+      const { focus, still, how, zoom, all, picked } = view
+      scale = Math.max(innerWidth / 22, innerHeight / 13) / zoom
+      if (innerHeight / scale < 9) scale = innerHeight / 9 / zoom
+      if (!still || !picked) over.x = over.y = 0
+      else if (!view.held) {
+        const [x, y] = [innerWidth / scale / 2 - 2, innerHeight / scale / 2 - 1.5]
+        const middle = side ? y : 0
+        over.x = Math.sign(picked.me.x) * Math.max(0, Math.abs(picked.me.x) - x)
+        over.y = Math.sign(picked.me.y - middle) * Math.max(0, Math.abs(picked.me.y - middle) - y)
+      }
+      const to = !still && how && focus ? { x: focus.me.x, y: side ? Math.max(focus.me.y + 1.5, innerHeight / scale / 2 - 1.5) : focus.me.y } : { x: still ? view.pan.x + over.x : 0, y: (side ? innerHeight / scale / 2 - 1.5 : 0) + (still ? view.pan.y + over.y : 0) }
+      const ease = jump || still ? 1 : 1 - Math.exp(-8 * seconds)
+      eye.x += (to.x - eye.x) * ease
+      eye.y += (to.y - eye.y) * ease
+      jump = false
+      pen.setTransform(sharp, 0, 0, sharp, 0, 0)
+      const [w, h] = [innerWidth, innerHeight]
+      if (side) {
+        const g = pen.createLinearGradient(0, 0, 0, h)
+        g.addColorStop(0, kit.sky)
+        g.addColorStop(1, '#ffffff')
+        pen.fillStyle = g
+        pen.fillRect(0, 0, w, h)
+        pen.fillStyle = kit.ground
+        pen.fillRect(0, Y(0), w, Math.max(0, h - Y(0)))
+        pen.fillStyle = '#0002'
+        pen.fillRect(0, Y(0), w, 5)
+      } else {
+        pen.fillStyle = kit.ground
+        pen.fillRect(0, 0, w, h)
+        pen.fillStyle = '#ffffff14'
+        const from = Math.floor(eye.x - w / scale / 2) - 1
+        const low = Math.floor(eye.y - h / scale / 2) - 1
+        for (let x = from; X(x) < w; x++) for (let y = low; Y(y) > 0; y++) if ((x + y) % 2 === 0) pen.fillRect(X(x), Y(y) - scale, scale, scale)
+      }
+      for (const it of [...all].sort((a, b) => Number(!!b.kind.about.ground) - Number(!!a.kind.about.ground))) {
+        if (!it.me.visible) continue
+        const { me, was } = it
+        const spin = ((me.direction - was.direction + 540) % 360) - 180
+        paint(pen, it, X(was.x + (me.x - was.x) * part), Y(was.y + (me.y - was.y) * part), was.direction + spin * part)
+      }
+      if (still && picked) {
+        const { wide } = picked.kind.about.size
+        const high = side ? picked.kind.about.size.tall : picked.kind.about.size.long
+        pen.strokeStyle = '#17302b'
+        pen.lineWidth = 3
+        pen.setLineDash([8, 6])
+        const [a, b] = [wide * picked.me.size * scale + 12, high * picked.me.size * scale + 12]
+        pen.strokeRect(X(picked.me.x) - a / 2, Y(picked.me.y) - (side ? b - 6 : b / 2), a, b)
+        pen.setLineDash([])
+      }
+      for (let i = bits.length - 1; i >= 0; i--) {
+        const b = bits[i]
+        b.life -= seconds
+        if (b.life <= 0) { bits.splice(i, 1); continue }
+        if (side) b.v -= 14 * seconds
+        b.x += b.u * seconds
+        b.y += b.v * seconds
+        pen.globalAlpha = Math.min(1, b.life * 2)
+        pen.fillStyle = b.colour
+        pen.fillRect(X(b.x) - 4, Y(b.y) - 4, 8, 8)
+        pen.globalAlpha = 1
+      }
+    },
+    cut() { jump = true },
+    pick(px, py, all) {
+      const at = this.ground(px, py)
+      return [...all].reverse().sort((a, b) => Number(!!a.kind.about.ground) - Number(!!b.kind.about.ground)).find((i) => {
+        if (!i.me.visible) return false
+        const { wide, long, tall } = i.kind.about.size
+        const s = i.me.size
+        if (side) return Math.abs(at.x - i.me.x) < wide * s / 2 + 0.2 && at.y > i.me.y - 0.2 && at.y < i.me.y + tall * s + 0.2
+        const [x, y] = turned(at.x - i.me.x, at.y - i.me.y, -i.me.direction)
+        return Math.abs(x) < wide * s / 2 + 0.2 && Math.abs(y) < long * s / 2 + 0.2
+      }) ?? null
+    },
+    ground: (px, py) => ({ x: (px - innerWidth / 2) / scale + eye.x, y: (innerHeight / 2 - py) / scale + eye.y }),
+    onScreen: (it) => ({ x: X(it.me.x), y: Y(it.me.y + (side ? it.kind.about.size.tall : it.kind.about.size.long / 2) * it.me.size) - 8 }),
+  }
+}
+
+// ---- the game ----
+
+export async function start() {
+  const tell = (type, more) => parent.postMessage({ maker: true, type, ...more }, '*')
+  const css = document.createElement('style')
+  css.textContent = `html,body{margin:0;height:100%;overflow:hidden;font:600 16px/1.3 ui-rounded,'SF Pro Rounded','Segoe UI',Roboto,sans-serif;color:#17302b;user-select:none;-webkit-user-select:none}
+canvas{touch-action:none;display:block}
+.over{position:fixed;inset:0;pointer-events:none}
+.vars{position:absolute;left:10px;top:10px;display:grid;gap:6px;justify-items:start}
+.vars span{background:#fffd;border-radius:99px;padding:4px 14px;font-size:18px}
+.badge{position:absolute;transform:translate(-50%,-100%);background:#fffd;border-radius:99px;padding:1px 9px;font-size:13px;white-space:nowrap}
+.news{position:absolute;left:50%;top:18%;transform:translate(-50%,0);background:#fff;border-radius:18px;padding:10px 22px;font-size:26px;box-shadow:0 2px 8px #0003;text-align:center;max-width:80%}
+.say{position:absolute;transform:translate(-50%,-100%);background:#fff;border-radius:14px;padding:6px 12px;box-shadow:0 2px 8px #0003;max-width:220px;overflow-wrap:anywhere;text-align:center}
+.end{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;background:#17302bb0;color:#fff;font-size:34px;text-align:center;padding:20px;pointer-events:auto}
+.end button,.keys button{font:inherit;border:0;border-radius:99px;background:#ffc53d;color:#17302b;padding:10px 24px;font-size:20px;cursor:pointer}
+.keys{position:absolute;left:12px;right:12px;bottom:14px;display:flex;justify-content:space-between;align-items:flex-end;pointer-events:none}
+.keys div{display:flex;flex-wrap:wrap;gap:8px;max-width:48%}
+.keys button{pointer-events:auto;touch-action:none;min-width:58px;height:58px;padding:0 12px;background:#fffc;box-shadow:0 2px 6px #0003;text-transform:uppercase}
+.keys button.on{background:#ffc53d}`
+  document.head.append(css)
+  const home = document.createElement('div')
+  const over = Object.assign(document.createElement('div'), { className: 'over' })
+  const varsBox = Object.assign(document.createElement('div'), { className: 'vars' })
+  const keysBox = Object.assign(document.createElement('div'), { className: 'keys' })
+  over.append(varsBox, keysBox)
+  document.body.append(home, over)
+
+  let kit = { view: '3d', sky: '#9fd8ff', ground: '#6fbf6a' }
+  let art
+  let play = { places: [], board: [], tricks: [], looks: {} }
+  /** What the game keeps track of: { part, of, name, label, start, show, used }. */
+  let memory = []
+  /** The blocks the AI made, by op: { slots, kind, again, f }. */
+  let tools = new Map()
+  /** What blocks with words in them do, from before there were tools. */
+  let notes = new Map()
+  const made = new Map()
+  const kinds = new Map()
+  let all = []
+  let threads = []
+  let mode = 'still' // or 'playing', 'trying', 'over'
+  let vars = {}
+  /** Things to do in a while, or for a while. */
+  let later = []
+  /** What was true last time, for blocks that only run when that changes. */
+  let were = new Map()
+  let news = null
+  let clock = 0
+  let ops = 0
+  let focus = null
+  let how = ''
+  let restart = false
+  let tryEnds = 0
+  let extra = 0
+  let endCard = null
+  const view = { pan: { x: 0, y: 0 }, zoom: 1, part: '', place: '' }
+  const down = new Set()
+  const glowing = new Set()
+  let judged = {}
+  const told = new Set()
+
+  let listen = null
+  function trouble(text, part = '', block = '') {
+    if (listen) return listen(String(text).slice(0, 300), block)
+    const line = `${part}:${block}`
+    if (told.has(line) || told.size > 30) return
+    told.add(line)
+    tell('trouble', { text: String(text).slice(0, 300), part, block })
+  }
+
+  // ---- parts ----
+
+  async function learn({ key, name, about, code }) {
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }))
+    try {
+      const made = (await import(url)).default
+      if (!made || typeof made !== 'object') throw new Error('The file has no default export')
+      if (kit.view === '3d' && typeof made.look !== 'function') throw new Error('The part has no look()')
+      for (const b of about.blocks) if (typeof made.blocks?.[b.id] !== 'function') throw new Error(`There's no code for the move "${b.id}"`)
+      const kind = { key, name, about, code: made }
+      kinds.set(key, kind)
+      return kind
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
+
+  /** Somebody in the game, without a picture yet. */
+  function being(kind, at) {
+    const look = play.looks[kind.key] ?? {}
+    const me = {
+      x: num(at.x), y: num(at.y), height: num(at.height), direction: num(at.direction), speed: num(at.speed), rise: num(at.rise),
+      size: clamp(num(at.size ?? look.size ?? 1), 0.05, 20), visible: true, onGround: !kind.about.falls || num(kit.view === 'side' ? at.y : at.height) <= 0, glow: null, data: {},
+      forward(n) { const r = me.direction * RAD; me.x += Math.sin(r) * num(n); if (kit.view !== 'side') me.y += Math.cos(r) * num(n) },
+      turn(n) { me.direction += num(n) },
+      sound(n) { it.noise++; if (!quiet) sound(n) },
+      burst(colour, much) { it.noise++; if (!quiet && !it.gone) art.burst(it, colour, clamp(num(much ?? 24), 1, 60)) },
+      say(words, seconds = 2) { it.noise++; it.saying = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
+      // The rest is for what the child writes. Parts aren't told about it.
+      name: kind.name, vars: {},
+      goTo(x, y) { if (typeof x === 'object') { me.x = num(x?.x); me.y = num(x?.y); me.height = num(x?.height) } else { me.x = num(x); me.y = num(y) } remember(it) },
+      home() { me.x = num(at.x); me.y = num(at.y); me.height = num(at.height); me.direction = num(at.direction); me.speed = me.rise = 0; remember(it) },
+      turnTo(x, y) {
+        const to = typeof x === 'object' ? x : { x, y }
+        if (!to || (to.x === me.x && to.y === me.y)) return
+        me.direction = side() ? (to.x < me.x ? 270 : 90) : Math.atan2(num(to.x) - me.x, num(to.y) - me.y) / RAD
+      },
+      distanceTo: (o) => (o ? Math.hypot(me.x - num(o.x), me.y - num(o.y), me.height - num(o.height)) : 9999),
+      touching: (o) => { const b = whose.get(o); return !!b && touching(it, b) },
+      move(id, inputs = {}) { special(it, id, inputs) },
+      remove() { it.gone = true },
+      get gone() { return it.gone },
+    }
+    for (const m of memory) if (m.part === kind.key) me.vars[m.name] = m.start
+    const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false }
+    whose.set(me, it)
+    remember(it)
+    return it
+  }
+  const whose = new WeakMap()
+  function spawn(kind, at) {
+    const it = being(kind, at)
+    const colours = { ...kind.about.colours, ...play.looks[kind.key]?.colours }
+    it.model = art.build(kind, colours)
+    it.me.parts = it.model.parts
+    it.me.colours = colours
+    return it
+  }
+  /** Stands in for somebody who isn't there, so nothing breaks. */
+  const nobody = (key = '') => {
+    const it = being(kinds.get(key) ?? { key: '', name: 'nobody', about: { size: {}, blocks: [], colours: {} }, code: {} }, { x: 0, y: 0 })
+    it.gone = true
+    return it
+  }
+  let quiet = false
+  /** Sounds, messages and endings, counted while nobody hears them. */
+  let hush = 0
+  const STATE = ['x', 'y', 'height', 'direction', 'speed', 'rise', 'size']
+  const remember = (it) => { for (const k of STATE) it.was[k] = it.me[k] }
+  /** Puts back anything a part's code turned into nonsense. */
+  function mend(it, before) {
+    let fine = true
+    for (const k of STATE) if (typeof it.me[k] !== 'number' || !Number.isFinite(it.me[k])) { it.me[k] = before[k]; fine = false }
+    it.me.speed = clamp(it.me.speed, -FAST, FAST)
+    it.me.rise = clamp(it.me.rise, -FAST, FAST)
+    it.me.size = clamp(it.me.size, 0.05, 20)
+    it.me.x = clamp(it.me.x, -1e4, 1e4)
+    it.me.y = clamp(it.me.y, -1e4, 1e4)
+    it.me.height = clamp(it.me.height, -100, 1000)
+    return fine
+  }
+  function special(it, id, given) {
+    const block = it.kind.about.blocks.find((b) => b.id === id)
+    if (it.gone) return 0
+    if (!block) throw new Error(`${it.kind.name} has no move called "${id}"`)
+    const inputs = {}
+    for (const i of block.inputs ?? []) {
+      const v = given[i.name] ?? i.start
+      inputs[i.name] = i.options?.length ? (i.options.includes(v) ? v : i.options[0]) : clamp(num(v), i.min ?? -1e6, i.max ?? 1e6)
+    }
+    const before = { ...it.me }
+    const out = it.kind.code.blocks[id](it.me, inputs)
+    if (!mend(it, before)) throw new Error(`The move "${id}" made a number that isn't a number`)
+    if (block.kind === 'ask') return !!out
+    if (block.kind === 'number') { if (typeof out !== 'number' || !Number.isFinite(out)) throw new Error(`The move "${id}" must give back a number`); return out }
+    return 0
+  }
+
+  function reset() {
+    threads = []
+    for (const it of all) art.drop(it)
+    for (const el of over.querySelectorAll('.say')) el.remove()
+    all = []
+    for (const el of over.querySelectorAll('.badge, .news')) el.remove()
+    vars = Object.fromEntries(memory.filter((m) => m.part === 'game').map((m) => [m.name, m.start]))
+    later = []
+    were = new Map()
+    news = null
+    clock = 0
+    how = ''
+    judged = {}
+    endCard?.remove()
+    endCard = null
+    for (const p of play.places) {
+      const kind = kinds.get(p.part)
+      if (!kind) continue
+      try { const it = spawn(kind, p); all.push(it); art.add(it) } catch (e) { trouble(e.message, p.part) }
+    }
+    focus = null
+    art.cut()
+    drawVars()
+  }
+
+  // ---- shapes and touching ----
+
+  const side = () => kit.view === 'side'
+  const sized = (it) => { const { wide = 1, long = 1, tall = 1 } = it.kind.about.size; const s = it.me.size; return { w: wide * s, l: long * s, t: tall * s } }
+  function box(it, more = 0) {
+    const { w, l } = sized(it)
+    const { x, y, direction } = it.me
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => { const [p, q] = turned((a * (w / 2 + more)), (b * (l / 2 + more)), direction); return [x + p, y + q] })
+  }
+  function overlap(a, b) {
+    for (const s of [a, b]) for (let i = 0; i < 2; i++) {
+      const [nx, ny] = [s[i + 1][1] - s[i][1], s[i][0] - s[i + 1][0]]
+      const on = (c) => c.map(([x, y]) => x * nx + y * ny)
+      const [p, q] = [on(a), on(b)]
+      if (Math.max(...p) < Math.min(...q) || Math.max(...q) < Math.min(...p)) return false
+    }
+    return true
+  }
+  function covers(it, x, y) {
+    const [lx, ly] = turned(x - it.me.x, y - it.me.y, -it.me.direction)
+    try { return !!it.kind.code.covers(lx / it.me.size, ly / it.me.size) } catch (e) { trouble(e.message, it.kind.key); return false }
+  }
+  function touching(a, b) {
+    if (a === b || a.gone || b.gone || !a.me.visible || !b.me.visible) return false
+    if (typeof b.kind.code.covers === 'function') return covers(b, a.me.x, a.me.y)
+    if (typeof a.kind.code.covers === 'function') return covers(a, b.me.x, b.me.y)
+    const [p, q] = [sized(a), sized(b)]
+    if (side()) return Math.abs(a.me.x - b.me.x) < (p.w + q.w) / 2 + NEAR && a.me.y < b.me.y + q.t + NEAR && b.me.y < a.me.y + p.t + NEAR
+    if (kit.view === '3d' && !(a.me.height < b.me.height + q.t + NEAR && b.me.height < a.me.height + p.t + NEAR)) return false
+    return overlap(box(a, NEAR), box(b))
+  }
+  /** How far it is from the edge of one to the edge of the other. A monster is
+   * right by a tower long before their middles are close. */
+  function edges(a, b) {
+    if (touching(a, b)) return 0
+    if (a.kind.code.covers || b.kind.code.covers) return gap(a, b)
+    const [p, q] = [sized(a), sized(b)]
+    const apart = (x, y, m, n) => Math.max(0, y - (x + m), x - (y + n))
+    if (side()) return Math.hypot(Math.max(0, Math.abs(a.me.x - b.me.x) - (p.w + q.w) / 2), apart(a.me.y, b.me.y, p.t, q.t))
+    const [c, d] = [box(a), box(b)]
+    const reach = ([x, y], s) => Math.min(...s.map(([x1, y1], i) => {
+      const [x2, y2] = s[(i + 1) % 4]
+      const t = clamp(((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / ((x2 - x1) ** 2 + (y2 - y1) ** 2 || 1), 0, 1)
+      return Math.hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1))
+    }))
+    const flat = overlap(c, d) ? 0 : Math.min(...c.map((v) => reach(v, d)), ...d.map((v) => reach(v, c)))
+    return Math.hypot(flat, kit.view === '3d' ? apart(a.me.height, b.me.height, p.t, q.t) : 0)
+  }
+  const those = (key) => all.filter((i) => (key === '*' ? !i.kind.about.ground : i.kind.key === key) && !i.gone)
+  const nearest = (it, some) => [...some].filter((i) => i !== it).sort((a, b) => gap(it, a) - gap(it, b))[0]
+  const gap = (a, b) => Math.hypot(a.me.x - b.me.x, a.me.y - b.me.y, a.me.height - b.me.height)
+
+  function motion(it) {
+    const { me, kind, was } = it
+    if (me.speed) me.forward(me.speed * STEP)
+    const up = side() ? 'y' : 'height'
+    if (kit.view === 'top' || !kind.about.falls) {
+      if (me.rise) me[up] += me.rise * STEP
+      if (kit.view === '3d' && me.height < 0) { me.height = 0; me.rise = Math.max(0, me.rise) }
+    } else {
+      me.rise = Math.max(-28, me.rise - GRAVITY * STEP)
+      me[up] += me.rise * STEP
+      me.onGround = false
+      if (me[up] <= 0) { me[up] = 0; me.rise = Math.max(0, me.rise); me.onGround = me.rise <= 0 }
+    }
+    if (kind.about.solid || kind.about.ground || (kit.view !== '3d' && !kind.about.falls && me.x === was.x && me.y === was.y)) return
+    const p = sized(it)
+    for (const s of all) {
+      if (s === it || !s.kind.about.solid || s.gone || !s.me.visible) continue
+      const q = sized(s)
+      if (side()) {
+        const dx = (p.w * 0.8 + q.w) / 2 - Math.abs(me.x - s.me.x)
+        const top = s.me.y + q.t
+        if (dx <= 0 || me.y >= top || me.y + p.t <= s.me.y) continue
+        if (was.y >= top - 0.05 && me.rise <= 0) { me.y = top; me.rise = 0; me.onGround = true }
+        else if (was.y + p.t <= s.me.y + 0.05 && me.rise > 0) { me.y = s.me.y - p.t; me.rise = 0 }
+        else me.x += me.x < s.me.x ? -dx : dx
+      } else {
+        if (kit.view === '3d') {
+          const top = s.me.height + q.t
+          if (me.height >= top || me.height + p.t <= s.me.height) continue
+          if (was.height >= top - 0.05 && kind.about.falls && overlap(box(it), box(s))) { me.height = top; me.rise = Math.max(0, me.rise); me.onGround = true; continue }
+        }
+        const r = Math.min(p.w, p.l) / 2
+        let [x, y] = turned(me.x - s.me.x, me.y - s.me.y, -s.me.direction)
+        const [hw, hl] = [q.w / 2, q.l / 2]
+        const [cx, cy] = [clamp(x, -hw, hw), clamp(y, -hl, hl)]
+        const d = Math.hypot(x - cx, y - cy)
+        if (d >= r) continue
+        if (d > 1e-6) { x = cx + ((x - cx) / d) * r; y = cy + ((y - cy) / d) * r }
+        else if (hw - Math.abs(x) < hl - Math.abs(y)) x = Math.sign(x || 1) * (hw + r)
+        else y = Math.sign(y || 1) * (hl + r)
+        const [bx, by] = turned(x, y, s.me.direction)
+        me.x = s.me.x + bx
+        me.y = s.me.y + by
+      }
+    }
+  }
+
+  // ---- running blocks ----
+
+  // A name in a block, such as Skyscraper, means every skyscraper. Inside an
+  // "if" or a "when" it means the ones that made it true. That's the cast: a
+  // list of who a block is about, with whoever was named first at the front.
+  // Kinds that aren't in it are still all of them.
+
+  const inside = (v, f) => { if (v && typeof v === 'object') { if (v.op) f(v); for (const x of Object.values(v)) inside(x, f) } }
+  /** Every one a slot could mean, or just the one this is about. */
+  const which = (key, cast) => { const c = cast.filter((i) => i.kind.key === key && !i.gone); return c.length ? c : those(key) }
+  /** The same cast, but of these kinds only these. */
+  const narrow = (cast, some) => [...some, ...cast.filter((c) => !some.some((i) => i.kind === c.kind))]
+  /** Every pair that's touching, or near enough. The closest come first. */
+  function pairs(v, cast) {
+    const w = v.with ?? {}
+    const near = v.op === 'near' ? value(w.steps, cast) : -1
+    const out = []
+    // Two different coins, even when both are in the cast.
+    for (const a of which(w.a, cast)) for (const b of w.a === w.b ? those(w.b) : which(w.b, cast)) {
+      if (a !== b && (near < 0 ? touching(a, b) : a.me.visible && b.me.visible && edges(a, b) <= near)) out.push([a, b])
+    }
+    return out.length > 1 ? out.map((p) => [gap(...p), p]).sort((a, b) => a[0] - b[0]).map((x) => x[1]) : out
+  }
+  /** The kinds a check asks about, one at a time. */
+  function asked(v) {
+    const keys = new Set()
+    inside(v, (b) => {
+      const tool = tools.get(b.op)
+      const [key, id] = b.op.split('.')
+      if (tool) for (const s of tool.slots) { if (s.takes === 'thing' && !lone(tool).has(s.name)) keys.add(b.with?.[s.name]) }
+      else if (key === 'v') keys.add(b.with?.who)
+      else if (id && kinds.has(key)) keys.add(key)
+    })
+    return [...keys].filter((k) => kinds.has(k))
+  }
+  /** Every way a check is true, each as a cast: this tower is near, and that one. */
+  function ways(v, cast) {
+    if (!v || typeof v !== 'object') return []
+    glowing.add(v.id)
+    const w = v.with ?? {}
+    switch (v.op) {
+      case 'touching': case 'near': return pairs(v, cast).map((p) => narrow(cast, p))
+      case 'both': { const first = check(w.a, cast).ways; return first.length ? first.flatMap((c) => check(w.b, c).ways) : (check(w.b, cast), []) }
+      case 'either': { const [a, b] = [check(w.a, cast), check(w.b, cast)]; return [...a.ways, ...b.ways.filter((c) => !a.ways.some((d) => who(c) === who(d)))] }
+      case 'not': {
+        // "Not on the ground" is asked of each one. "Not touching" means none are.
+        const keys = asked(w.a)
+        let pair = false
+        inside(w.a, (b) => { pair ||= LISTED.has(b.op) })
+        const some = keys.length === 1 && !pair ? which(keys[0], cast) : []
+        return (some.length ? some.map((i) => narrow(cast, [i])) : [cast]).filter((c) => !check(w.a, c).yes)
+      }
+    }
+    let casts = [[]]
+    for (const key of asked(v)) {
+      const some = which(key, cast)
+      // Hundreds of pairs every tick would be slow. Then it's the nearest.
+      if (some.length && casts.length * some.length <= MOST_PAIRS) casts = casts.flatMap((c) => some.map((i) => [...c, i]))
+    }
+    return casts.map((c) => narrow(cast, c)).filter((c) => simple(v, c))
+  }
+  /** A check that has nothing but numbers and code in it. */
+  function simple(v, cast) {
+    const w = v.with ?? {}
+    switch (v.op) {
+      case 'down': return down.has(w.key)
+      case 'chance': return Math.random() * 100 < value(w.percent, cast)
+      case 'compare': { const [a, b] = [value(w.a, cast), value(w.b, cast)]; const same = Math.abs(a - b) < 1e-6; return w.sign === '=' ? same : !same && (w.sign === '>' ? a > b : a < b) }
+      default: return !!act(v, cast)
+    }
+  }
+  /** Whether a check is true, and who made it true. */
+  function check(v, cast) {
+    const all = ways(v, cast)
+    const yes = all.length > 0
+    if (v?.id) (judged[v.id] ??= { yes: 0, no: 0 })[yes ? 'yes' : 'no']++
+    return { yes, ways: all, cast: all.length > 1 ? [...new Set(all.flat())] : all[0] ?? cast }
+  }
+  /** Just one, where only one will do: the one this is about, or else the nearest. */
+  function theOne(key, cast) {
+    const mine = cast.filter((i) => i.kind.key === key && !i.gone)
+    if (mine.length) return mine.includes(cast[0]) ? cast[0] : nearest(cast[0], mine)
+    return (cast[0] ? nearest(cast[0], those(key)) : those(key)[0]) ?? cast.find((i) => i.kind.key === key) ?? nobody(key)
+  }
+  /** The number in a slot. */
+  function value(v, cast) {
+    if (!v || typeof v !== 'object') return num(v)
+    glowing.add(v.id)
+    const w = v.with ?? {}
+    const [kind, name] = v.op.split('.')
+    if (kind === 'g' && name) return num(vars[name])
+    if (kind === 'v' && name) return num(theOne(w.who, cast).me.vars[name])
+    switch (v.op) {
+      case 'sum': { const [a, b] = [value(w.a, cast), value(w.b, cast)]; return num(w.sign === '-' ? a - b : w.sign === '*' ? a * b : w.sign === '/' ? (b ? a / b : 0) : a + b) }
+      case 'random': return between(value(w.a, cast), value(w.b, cast))
+      case 'timer': return clock
+      default: return num(act(v, cast))
+    }
+  }
+  const between = (a, b) => { const [x, y] = [num(a), num(b)].sort((p, q) => p - q); return Number.isInteger(x) && Number.isInteger(y) ? x + Math.floor(Math.random() * (y - x + 1)) : x + Math.random() * (y - x) }
+  /** Slots that aren't somebody to do it to: what to make, or who to watch. */
+  function lone(tool) {
+    return (tool.lone ??= new Set([...tool.code.matchAll(/\bgame\s*\.\s*(?:make|all|follow)\s*\(\s*(\w+)/g)].map((m) => m[1])))
+  }
+  /** The slot for who it's done to. It's done to every one of them. */
+  function lead(tool) {
+    const some = tool.slots.filter((s) => s.takes === 'thing' && !lone(tool).has(s.name))
+    return some.find((s) => s.name === 'who') ?? some[0]
+  }
+  /** What a block the AI made is given: a thing, a number or a choice for each slot. */
+  function fill(tool, w, cast) {
+    const first = lead(tool)
+    const main = first ? theOne(w[first.name], cast) : null
+    // "Distance from Robot to Robot" is about two of them.
+    const thing = (s) => (s === first ? main : (main && w[s.name] === main.kind.key && nearest(main, those(w[s.name]))) || theOne(w[s.name], cast)).me
+    return Object.fromEntries(tool.slots.map((s) => [s.name,
+      s.takes === 'thing' ? thing(s) : s.takes === 'number' ? value(w[s.name] ?? Number(s.start), cast) : s.options.includes(w[s.name]) ? w[s.name] : s.start]))
+  }
+  /** Runs a block that isn't logic. A mistake in it mustn't stop the game. */
+  function act(b, cast) {
+    const w = b.with ?? {}
+    const each = (key, f) => { for (const it of which(key, cast)) if (!it.gone) f(it, narrow(cast, [it])) }
+    try {
+      const tool = tools.get(b.op)
+      if (tool) {
+        const run = (cast) => tool.f({ ...fill(tool, w, cast), game: world(b, cast).game, step: STEP })
+        if (tool.kind === 'do') {
+          const first = lead(tool)
+          // One more slime from a slime, not from every slime, or they'd double each time.
+          const copies = first && tool.slots.some((s) => s !== first && lone(tool).has(s.name) && w[s.name] === w[first.name])
+          if (first && !copies) each(w[first.name], (_, cast) => run(cast))
+          else run(cast)
+          return 0
+        }
+        const out = run(cast)
+        if (tool.kind === 'number' && (typeof out !== 'number' || !Number.isFinite(out))) throw new Error('It must give back a number.')
+        if (tool.kind === 'ask' && typeof out !== 'boolean') throw new Error('It must give back true or false.')
+        return out
+      }
+      if (b.op === 'say') return each(w.who, (it) => it.me.say(w.text))
+      if (b.op === 'effect' || b.op === 'check') return notes.get(`${b.op}|${String(w.text ?? '').trim()}`)?.(world(b, cast)) ?? false
+      const [key, id] = b.op.split('.')
+      if (!id || !kinds.has(key)) return false
+      const move = kinds.get(key).about.blocks.find((m) => m.id === id)
+      if (!move) return false
+      const doIt = (it, cast) => special(it, id, Object.fromEntries((move.inputs ?? []).map((i) => [i.name, i.options?.length ? w[i.name] : value(w[i.name] ?? i.start, cast)])))
+      return move.kind === 'do' ? each(key, doIt) : doIt(theOne(key, cast), cast)
+    } catch (e) {
+      trouble(e.message, '', b.id)
+      return false
+    } finally {
+      sane(b)
+    }
+  }
+  /** Puts right any number that isn't one. */
+  function sane(b) {
+    for (const it of all) if (!mend(it, it.was)) trouble(`It gave ${it.kind.name} a place, speed or size that isn't a number.`, '', b.id)
+    for (const m of memory) for (const [v, who] of m.part === 'game' ? [[vars, 'the game']] : those(m.part).map((i) => [i.me.vars, i.kind.name])) {
+      if (typeof v[m.name] === 'number' ? Number.isFinite(v[m.name]) : v[m.name] !== undefined && typeof v[m.name] !== 'object') continue
+      trouble(`${m.label} of ${who} stopped being a number.`, '', b.id)
+      v[m.name] = m.start
+    }
+  }
+  /** All that a block's code can reach. See skills/blocks.md. */
+  function world(b, cast) {
+    const keyOf = (name) => { for (const k of kinds.values()) if (k.name.toLowerCase() === String(name).toLowerCase()) return k.key; throw new Error(`There's no part called "${name}"`) }
+    const one = (name) => theOne(keyOf(name), cast).me
+    // Blocks say which with a thing. Old words did with its name.
+    const kindOf = (what) => (typeof what === 'object' ? whose.get(what)?.kind.key : keyOf(what)) || keyOf('')
+    const soon = (job) => { if (later.length < MOST_LATER) later.push({ b, ...job }) }
+    const game = {
+      vars,
+      make(name, at = {}) {
+        const it = join(kindOf(name), at)
+        return (it ?? nobody()).me
+      },
+      all: (what) => those(kindOf(what)).map((i) => i.me),
+      view: kit.view,
+      win: (words = 'You win!') => end(true, tidy(words)),
+      lose: (words = 'Game over') => end(false, tidy(words)),
+      again() { restart = true },
+      sound(n) { hush++; if (!quiet) sound(n) },
+      message(words, seconds = 2) { hush++; news = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
+      follow(who, where = kit.view === '3d' ? 'behind' : 'follow') { const it = whose.get(who); if (it) { hush++; focus = it; how = where } },
+      random: between,
+      after: (seconds, f) => soon({ at: clock + num(seconds), f }),
+      during: (seconds, f) => soon({ until: clock + num(seconds), f }),
+      get seconds() { return clock },
+      get pointer() { return { ...pointer } },
+      edge: { left: -11, right: 11, top: side() ? 11 : 6.5, bottom: side() ? 0 : -6.5 },
+    }
+    return { it: cast[0]?.me ?? null, other: cast[1]?.me ?? null, one, all: game.all, game, step: STEP }
+  }
+  const pointer = { x: 0, y: 0 }
+  function join(key, at) {
+    const kind = kinds.get(key)
+    if (!kind || all.length >= MOST_COPIES) return null
+    const it = spawn(kind, at)
+    all.push(it)
+    art.add(it)
+    if (at.glow) it.me.glow = at.glow
+    if (mode === 'playing') for (const h of heads('made', (w) => w.part === key)) thread(h, [it])
+    return it
+  }
+  function end(won, words) {
+    hush++
+    if (quiet) return
+    mode = 'over'
+    threads = []
+    sound(won ? 'cheer' : 'sad')
+    endCard = Object.assign(document.createElement('div'), { className: 'end' })
+    const again = Object.assign(document.createElement('button'), { textContent: 'Play again' })
+    again.onclick = () => go()
+    endCard.append(Object.assign(document.createElement('div'), { textContent: words }), again)
+    over.append(endCard)
+    tell('over', { won })
+  }
+
+  const list = (b) => b.sub?.do ?? []
+  function* run(blocks, cast, deep = 0) {
+    let taken = true // Whether an if, or an else after it, has had its turn.
+    for (const b of blocks) {
+      if (mode === 'over') return
+      if (++ops > MOST_OPS) yield
+      const w = b.with ?? {}
+      const chained = b.op === 'elseif' || b.op === 'else'
+      if (chained && taken) continue
+      glowing.add(b.id)
+      if (!chained) taken = true
+      switch (b.op) {
+        case 'if': case 'elseif': case 'else': {
+          const c = b.op === 'else' ? { yes: true, cast } : check(w.test, cast)
+          taken = c.yes
+          if (c.yes) yield* run(list(b), c.cast, deep)
+          break
+        }
+        case 'repeat': for (let n = clamp(Math.round(value(w.times, cast)), 0, 100_000); n > 0; n--) { yield* run(list(b), cast, deep); yield } break
+        case 'until': while (!check(w.test, cast).yes) { yield* run(list(b), cast, deep); yield } break
+        case 'while': for (let c; (c = check(w.test, cast)).yes;) { yield* run(list(b), c.cast, deep); yield } break
+        case 'foreach': for (const it of those(w.part)) if (!it.gone) yield* run(list(b), narrow(cast, [it]), deep); break
+        case 'wait': { const till = clock + clamp(value(w.seconds, cast), 0, 3600); do yield; while (clock < till) break }
+        case 'do': {
+          if (deep > 40) { yield; break }
+          for (const h of heads('trick', (t) => t.trick === w.trick).slice(0, 1)) { glowing.add(h.id); yield* run(list(h), cast, deep + 1) }
+          break
+        }
+        case 'show': news = { text: tidy(w.text).slice(0, 120), until: clock + 2 }; break
+        case 'win': end(true, 'You win!'); break
+        case 'lose': end(false, 'Game over'); break
+        default: act(b, cast)
+      }
+    }
+  }
+
+  const heads = (op, more = () => true) => play.board.map((s) => s.blocks[0]).filter((b) => b?.op === op && more(b.with ?? {}))
+  /** An if that stands by itself, with any else under it. */
+  function chains() {
+    const out = []
+    for (const s of play.board) {
+      if (!s.blocks.length || s.blocks[0].sub && !['if', 'elseif', 'else', 'repeat', 'until', 'while', 'foreach'].includes(s.blocks[0].op)) continue
+      s.blocks.forEach((b, i) => {
+        if (b.op !== 'if') return
+        let end = i + 1
+        while (['elseif', 'else'].includes(s.blocks[end]?.op)) end++
+        const chain = s.blocks.slice(i, end)
+        let keys = false
+        for (const c of chain) inside(c.with, (v) => { keys ||= v.op === 'down' })
+        out.push({ chain, keys })
+      })
+    }
+    return out
+  }
+  const who = (cast) => cast.map(serial).join()
+  /** Starts a block running. If it already is, for the same things, it starts again. */
+  function thread(hat, cast, gen = run(list(hat), cast)) {
+    const id = `${hat.id}/${who(cast)}`
+    glowing.add(hat.id)
+    threads = threads.filter((t) => t.id !== id)
+    threads.push({ id, hat: hat.id, gen, text: JSON.stringify(hat) })
+  }
+  function* forever(hat, blocks = list(hat), going = () => true) {
+    while (going()) { glowing.add(hat.id); yield* run(blocks, []); yield }
+  }
+  /** Blocks that never stop, for as long as they're there. */
+  function endless() {
+    const on = (b) => threads.some((t) => t.hat === b.id)
+    for (const b of heads('always')) if (!on(b)) thread(b, [], forever(b))
+    for (const b of heads('every')) if (!on(b)) thread(b, [], (function* () {
+      while (true) {
+        const till = clock + clamp(value(b.with?.seconds, []), STEP, 3600)
+        do yield; while (clock < till)
+        glowing.add(b.id)
+        yield* run(list(b), [])
+      }
+    })())
+    for (const { chain, keys } of chains()) if (keys && !on(chain[0])) thread(chain[0], [], forever(chain[0], chain))
+  }
+  /** Blocks that run when something becomes true. */
+  function watch() {
+    const next = new Map()
+    // For each pair by itself, so two coins at once are two coins.
+    const each = (hat, v, away) => {
+      for (const p of pairs(v, [])) {
+        const id = `${v.id}/${who(p)}`
+        next.set(id, p)
+        if (!away && !were.has(id)) thread(hat, p)
+      }
+      if (away) for (const [id, p] of were) if (id.startsWith(`${v.id}/`) && !next.has(id) && p.every((i) => !i.gone)) thread(hat, p)
+    }
+    // The same for a check: each tower that has just come near.
+    const begin = (b, all) => {
+      for (const cast of all) {
+        const id = `${b.id}/${who(cast)}`
+        next.set(id, cast)
+        if (!were.has(id)) thread(b, cast)
+      }
+    }
+    for (const b of heads('hit')) each(b, b)
+    for (const b of heads('apart')) each(b, b, true)
+    for (const b of heads('whenever')) {
+      begin(b, check(b.with?.test, []).ways)
+    }
+    for (const { chain, keys } of chains()) {
+      if (keys) continue
+      for (const b of chain) {
+        const all = b.op === 'else' ? [[]] : check(b.with?.test, []).ways
+        begin(b, all)
+        if (all.length) break
+      }
+    }
+    were = next
+  }
+  function hold(key) {
+    for (const b of heads('hold', (w) => w.key === key)) if (!threads.some((t) => t.hat === b.id)) thread(b, [], forever(b, list(b), () => down.has(key)))
+  }
+  function press(key) {
+    if (!key || down.has(key)) return
+    down.add(key)
+    if (mode !== 'playing') return
+    for (const b of heads('key', (w) => w.key === key)) thread(b, [])
+    hold(key)
+  }
+  function lift(key) {
+    if (!down.delete(key) || mode !== 'playing') return
+    for (const b of heads('letgo', (w) => w.key === key)) thread(b, [])
+  }
+
+  function go() {
+    reset()
+    mode = 'playing'
+    told.clear()
+    for (const b of heads('start')) thread(b, [])
+    endless()
+    drawKeys()
+    // The first part is the main one, whichever was put down first.
+    focus = [...kinds.values()].filter((k) => !k.about.ground).flatMap((k) => those(k.key))[0] ?? all[0] ?? null
+    window.focus()
+  }
+  function still() {
+    mode = 'still'
+    // Comes after any pulse still on its way, so the page never thinks it's playing.
+    tell('stopped')
+    reset()
+    drawKeys()
+  }
+
+  function tick() {
+    ops = 0
+    clock += STEP
+    for (const it of all) remember(it)
+    for (const t of [...threads]) {
+      if (mode === 'over' || !threads.includes(t)) continue
+      try { if (t.gen.next().done) threads = threads.filter((x) => x !== t) } catch (e) { threads = threads.filter((x) => x !== t); trouble(e.message) }
+    }
+    const due = later
+    later = []
+    for (const j of due) {
+      if (mode === 'over') break
+      const soon = j.at === undefined
+      if (!soon && j.at > clock) { later.push(j); continue }
+      try { j.f(STEP) } catch (e) { trouble(e.message, '', j.b.id); continue } finally { sane(j.b) }
+      if (soon && j.until > clock) later.push(j)
+    }
+    if (mode === 'over') return
+    for (const it of all) if (!it.gone) motion(it)
+    if (mode === 'playing') watch()
+    if (all.some((i) => i.gone)) {
+      for (const i of all) if (i.gone) { art.drop(i); i.bubble?.remove() }
+      all = all.filter((i) => !i.gone)
+    }
+  }
+  const numbers = new WeakMap()
+  let last = 0
+  const serial = (o) => { if (!numbers.has(o)) numbers.set(o, ++last); return numbers.get(o) }
+
+  // ---- what's drawn on top ----
+
+  const counted = () => memory.filter((m) => m.show).flatMap((m) => {
+    if (m.part === 'game') return [{ text: `${m.label}: ${tidy(vars[m.name] ?? m.start)}` }]
+    const some = those(m.part).filter((i) => i.me.visible)
+    // One of them is written at the top. More, and each wears its own.
+    return some.map((it) => ({ it: some.length > 1 ? it : null, text: some.length > 1 ? `${m.label}: ${tidy(it.me.vars[m.name])}` : `${it.kind.name}’s ${m.label}: ${tidy(it.me.vars[m.name])}` }))
+  })
+  let wrote = ''
+  function drawVars() {
+    const now = mode === 'still' && !memory.length ? [] : counted()
+    const top = now.filter((n) => !n.it).map((n) => n.text)
+    if (top.join('\n') !== wrote) {
+      wrote = top.join('\n')
+      varsBox.replaceChildren(...top.map((t) => Object.assign(document.createElement('span'), { textContent: t })))
+    }
+    for (const el of over.querySelectorAll('.badge')) el.remove()
+    const lines = new Map()
+    for (const n of now) if (n.it) lines.set(n.it, [...(lines.get(n.it) ?? []), n.text])
+    for (const [it, text] of lines) {
+      const at = art.onScreen(it)
+      if (!at) continue
+      const el = Object.assign(document.createElement('div'), { className: 'badge', textContent: text.join(' · ') })
+      el.style.left = `${at.x}px`
+      el.style.top = `${at.y}px`
+      over.append(el)
+    }
+    if (news && news.until < clock) news = null
+    const el = over.querySelector('.news')
+    if (!news) el?.remove()
+    else if (el) el.textContent = news.text
+    else over.append(Object.assign(document.createElement('div'), { className: 'news', textContent: news.text }))
+  }
+  function drawSaying() {
+    for (const it of all) {
+      if (it.saying && it.saying.until < clock) it.saying = null
+      if (!it.saying) { it.bubble?.remove(); it.bubble = null; continue }
+      if (!it.bubble) { it.bubble = Object.assign(document.createElement('div'), { className: 'say' }); over.append(it.bubble) }
+      if (it.bubble.textContent !== it.saying.text) it.bubble.textContent = it.saying.text
+      const at = art.onScreen(it)
+      it.bubble.style.display = at ? '' : 'none'
+      if (at) { it.bubble.style.left = `${clamp(at.x, 60, innerWidth - 60)}px`; it.bubble.style.top = `${clamp(at.y, 40, innerHeight)}px` }
+    }
+  }
+  let touch = matchMedia('(pointer: coarse)').matches
+  function drawKeys() {
+    const used = new Set()
+    if (touch && mode === 'playing') inside(play.board, (b) => { if (['down', 'key', 'hold', 'letgo'].includes(b.op)) used.add(b.with?.key) })
+    const left = document.createElement('div')
+    const right = document.createElement('div')
+    for (const k of used) {
+      const b = Object.assign(document.createElement('button'), { textContent: KEY_SIGNS[k] ?? k })
+      b.setAttribute('aria-label', `Key ${k}`)
+      b.onpointerdown = (e) => { e.preventDefault(); b.classList.add('on'); press(k) }
+      b.onpointerup = b.onpointercancel = b.onpointerleave = () => { b.classList.remove('on'); lift(k) }
+      ;(['a', 'd', 'left', 'right'].includes(k) ? left : right).append(b)
+    }
+    keysBox.replaceChildren(left, right)
+  }
+
+  // ---- hands ----
+
+  let drag = null
+  const point = (e) => { const at = art.ground(e.clientX, e.clientY); if (at) { pointer.x = clamp(at.x, -1e4, 1e4); pointer.y = clamp(at.y, -1e4, 1e4) } }
+  const pickable = (it) => it && (!it.kind.about.ground || it.kind.key === view.part)
+  function hands(canvas) {
+    canvas.addEventListener('pointerdown', (e) => {
+      window.focus()
+      if (e.pointerType === 'touch' && !touch) { touch = true; drawKeys() }
+      const it = art.pick(e.clientX, e.clientY, all)
+      if (mode === 'playing') { point(e); if (it) for (const b of heads('tapped', (w) => w.part === it.kind.key)) thread(b, [it]); return }
+      if (mode !== 'still') return
+      const at = art.ground(e.clientX, e.clientY)
+      if (!at) return
+      canvas.setPointerCapture(e.pointerId)
+      if (pickable(it)) {
+        if (it.kind.key !== view.part || it.place !== view.place) { view.part = it.kind.key; view.place = it.place; tell('picked', { part: it.kind.key, place: it.place }) }
+        drag = { it, dx: it.me.x - at.x, dy: it.me.y - at.y, moved: false }
+      } else drag = { at: { x: e.clientX, y: e.clientY }, pan: { ...view.pan } }
+    })
+    canvas.addEventListener('pointermove', (e) => {
+      if (mode === 'playing') point(e)
+      if (!drag || mode !== 'still') return
+      if (!drag.it) {
+        const [a, b] = [art.ground(drag.at.x, drag.at.y), art.ground(e.clientX, e.clientY)]
+        if (a && b) { view.pan.x = clamp(view.pan.x + a.x - b.x, -200, 200); view.pan.y = clamp(view.pan.y + a.y - b.y, -200, 200); drag.at = { x: e.clientX, y: e.clientY } }
+        return
+      }
+      const at = art.ground(e.clientX, e.clientY)
+      if (!at) return
+      const snap = (n) => Math.round(n * 2) / 2
+      drag.it.me.x = clamp(snap(at.x + drag.dx), -200, 200)
+      drag.it.me.y = clamp(snap(at.y + drag.dy), side() ? 0 : -200, 200)
+      remember(drag.it)
+      drag.moved = true
+    })
+    const drop = () => {
+      if (drag?.it && drag.moved) tell('placed', { id: drag.it.place, x: drag.it.me.x, y: drag.it.me.y })
+      drag = null
+    }
+    canvas.addEventListener('pointerup', drop)
+    canvas.addEventListener('pointercancel', drop)
+    canvas.addEventListener('wheel', (e) => { if (mode === 'still') { e.preventDefault(); view.zoom = clamp(view.zoom * Math.exp(e.deltaY / 500), 0.3, 4) } }, { passive: false })
+  }
+  addEventListener('keydown', (e) => {
+    const k = keyName(e)
+    if (!k || e.metaKey || e.ctrlKey || e.altKey) return
+    if (mode === 'playing' && ['space', 'up', 'down', 'left', 'right'].includes(k)) e.preventDefault()
+    if (!e.repeat) press(k)
+  })
+  addEventListener('keyup', (e) => lift(keyName(e)))
+  addEventListener('blur', () => [...down].forEach(lift))
+
+  // ---- trying a block, and testing a part ----
+
+  /** Who a block would be about, and whether it runs again and again. */
+  function setting(id) {
+    for (const s of play.board) for (const top of s.blocks) {
+      let path = null
+      const find = (b, way) => {
+        if (b.id === id) path = [...way, b]
+        for (const v of [...Object.values(b.with ?? {}), ...Object.values(b.sub ?? {}).flat()]) if (!path && v && typeof v === 'object') find(v, [...way, b])
+      }
+      find(top, [])
+      if (!path) continue
+      const cast = []
+      const add = (key) => { const it = those(key).find((i) => !cast.includes(i)); if (it) cast.push(it) }
+      const about = (b) => { const w = b?.with ?? {}; for (const k of ['a', 'b', 'part']) if (typeof w[k] === 'string') add(w[k]) }
+      for (const b of path.slice(0, -1).reverse()) { about(b); inside(b.with, (v) => { if (LISTED.has(v.op)) about(v) }) }
+      const alone = chains().find((c) => c.chain.includes(top))
+      return { block: path.at(-1), cast, often: ['always', 'hold'].includes(path[0].op) || !!alone?.keys }
+    }
+    return null
+  }
+  function tryOut(id) {
+    if (mode === 'over') still()
+    if (mode === 'still') { reset(); mode = 'trying' }
+    const at = setting(id)
+    if (!at || mode !== 'trying') return
+    const { block, cast, often } = at
+    tryEnds = clock + 1.6
+    const tool = tools.get(block.op)
+    const [key, move] = block.op.split('.')
+    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show'].includes(block.op) ? 'do' : '')
+    if (kind !== 'do') return
+    thread(block, cast, (function* () { for (let n = often || tool?.again || kinds.get(key)?.about.blocks.find((b) => b.id === move)?.held ? HELD_TRIES : 1; n > 0; n--) { yield* run([block], cast); yield } })())
+  }
+  /** Runs new blocks where nobody sees them. Gives what went wrong, by op. */
+  function rehearse(ops) {
+    const wrong = {}
+    let now = ''
+    listen = (text, block) => { if (block) wrong[now] ??= text }
+    quiet = true
+    try {
+      for (const op of ops) {
+        now = op
+        const tool = tools.get(op)
+        if (!tool) { wrong[op] ??= 'The code has a mistake in it.'; continue }
+        const things = [...kinds.values()].filter((k) => !k.about.ground)
+        const some = things.length ? things : [...kinds.values()]
+        const block = (pick, many) => ({ id: 'new', op, with: Object.fromEntries(tool.slots.map((s, i) => [s.name,
+          s.takes === 'thing' ? some[(pick + (many === 'same' ? 0 : i)) % some.length]?.key ?? '' : s.takes === 'number' ? (many === 'zero' ? 0 : many === 'big' ? 100 : many === 'less' ? -5 : num(s.start)) : many === 'big' ? s.options.at(-1) : s.start])) })
+        const set = (stirred) => {
+          reset()
+          mode = 'trying'
+          for (const k of kinds.values()) if (!those(k.key).length) join(k.key, { x: 3, y: 0 })
+          // Something to undo first, so "stop" and "show" have work to do.
+          if (stirred) for (const it of all) { Object.assign(it.me, { speed: 5, rise: 4, size: 2, glow: '#ff0000', visible: false }); it.me.x += 2; for (const k in it.me.vars) it.me.vars[k] += 3 }
+          hush = 0
+        }
+        /** All that happens in a while, step by step, since a shake ends where it began. */
+        const live = (b, times) => { let seen = ''; for (let i = 0; i < 24 && !wrong[op]; i++) { if (b && i < times) act(b, []); tick(); seen += state() } return seen }
+        const state = () => [hush, all.length, JSON.stringify(vars), ...all.map((it) => STATE.map((k) => it.me[k].toFixed(3)).join() + it.me.visible + it.me.glow + it.noise + JSON.stringify(it.me.vars) + JSON.stringify(it.me.data))].join('|')
+        // Every kind of thing, and every sort of number.
+        for (let pick = 0; pick < Math.min(some.length, 4); pick++) for (const many of ['start', 'zero', 'big', 'less', 'same']) {
+          if (wrong[op]) break
+          set(pick % 2)
+          live(block(pick, many), tool.again ? 20 : 2)
+        }
+        if (tool.kind !== 'do' || wrong[op]) continue
+        // It should do something, for something, some of the time.
+        const differs = (stirred, pick) => { set(stirred); const before = live(null, 0); set(stirred); return live(block(pick, 'start'), tool.again ? 20 : 1) !== before }
+        if (![0, 1].some((stirred) => some.some((_, pick) => differs(stirred, pick)))) wrong[op] ??= 'It does nothing that anybody could see, hear or count.'
+      }
+    } finally {
+      quiet = false
+      listen = null
+      restart = false
+      mode = 'still'
+      reset()
+    }
+    return wrong
+  }
+
+  /** Everything a part must get right before a child sees it. */
+  function test(kind) {
+    const wrong = []
+    const problem = (t) => { if (wrong.length < 8 && !wrong.includes(t)) wrong.push(t) }
+    quiet = true
+    const size = kind.about.size
+    const fresh = () => { const it = spawn(kind, { x: 0, y: 0, direction: kit.view === 'side' ? 90 : 0 }); all.push(it); it.me.onGround = true; return it }
+    const live = (it, ticks, each) => {
+      for (let i = 0; i < ticks; i++) {
+        clock += STEP
+        remember(it)
+        each?.(i)
+        motion(it)
+        kind.code.animate?.(it.me, STEP)
+      }
+    }
+    const state = (it) => STATE.map((k) => it.me[k].toFixed(3)).join() + it.me.visible + it.me.glow + it.noise + art.looks(it)
+    const done = (it) => { all = all.filter((x) => x !== it) }
+    const guard = (what, f) => { try { return f() } catch (e) { problem(`${what}: ${e.message}`) } }
+    guard('Making it', () => {
+      const it = fresh()
+      const m = art.measure(it.model.group)
+      if (m) {
+        if (m.triangles > 20_000) problem(`The model has ${Math.round(m.triangles)} triangles. Keep it under 20,000.`)
+        for (const k of ['wide', 'long', 'tall']) if (m[k] > size[k] * 1.6 + 0.3 || m[k] < size[k] * 0.5 - 0.3) problem(`The model is ${m[k].toFixed(1)} ${k}, but "size" says ${size[k]}. Make them match.`)
+      } else art.looks(it)
+      live(it, 45)
+      const { x, y, height, speed, direction, rise } = it.me
+      if (Math.abs(x) > 0.01 || Math.abs(y) > 0.01 || Math.abs(height) > 0.01 || speed || direction !== (kit.view === 'side' ? 90 : 0) || Math.abs(rise) > 0.01) problem('It moves by itself. A part must stay still until the game moves it.')
+      if (it.noise) problem('It makes sounds or effects by itself. Only moves may do that.')
+      done(it)
+    })
+    for (const b of kind.about.blocks) {
+      const starts = Object.fromEntries((b.inputs ?? []).map((i) => [i.name, i.start]))
+      guard(`The block "${b.id}"`, () => {
+        if (b.kind !== 'do') { const it = fresh(); special(it, b.id, starts); done(it); return }
+        // Something to undo first, so that "stop" and "close" have work to do.
+        const others = kind.about.blocks.filter((o) => o.kind === 'do' && o !== b)
+        const differs = ([speed, first]) => {
+          const [a, c] = [fresh(), fresh()]
+          for (const it of [a, c]) { it.me.speed = speed; if (first) { special(it, first.id, {}); live(it, 10) } }
+          live(a, 24, () => special(a, b.id, starts))
+          live(c, 24)
+          const changed = state(a) !== state(c)
+          done(a); done(c)
+          return changed
+        }
+        if (![[0], [5], ...others.map((o) => [0, o])].some(differs)) problem(`The block "${b.id}" does nothing you can see or hear.`)
+      })
+      for (const pick of ['min', 'max', 'zero']) guard(`The block "${b.id}" with its ${pick} number`, () => {
+        const it = fresh()
+        const given = Object.fromEntries((b.inputs ?? []).map((i) => [i.name, i.options?.length ? i.options.at(-1) : pick === 'zero' ? 0 : (i[pick] ?? i.start)]))
+        live(it, 20, () => special(it, b.id, given))
+        art.looks(it)
+        done(it)
+      })
+    }
+    if (kind.about.blocks.length) guard('Blocks in any order', () => {
+      const it = fresh()
+      live(it, 200, () => { const b = kind.about.blocks[Math.floor(Math.random() * kind.about.blocks.length)]; special(it, b.id, {}) })
+      art.looks(it)
+      done(it)
+    })
+    if (typeof kind.code.covers === 'function') guard('covers()', () => { if (typeof kind.code.covers(0, 0) !== 'boolean') problem('covers() must give back true or false.') })
+    quiet = false
+    return wrong
+  }
+
+  // ---- the clock ----
+
+  const tally = () => memory.filter((m) => m.used).map((m) => [m.part === 'game' ? m.label : `${m.of}’s ${m.label}`, m.part === 'game' ? vars[m.name] : those(m.part)[0]?.me.vars[m.name]]).filter(([, v]) => typeof v === 'number')
+  let before = performance.now()
+  let spoke = 0
+  function frame(now) {
+    const seconds = Math.min((now - before) / 1000, 0.25)
+    before = now
+    if (mode === 'playing' || mode === 'trying') {
+      extra += seconds
+      while (extra >= STEP && (mode === 'playing' || mode === 'trying')) {
+        extra -= STEP
+        tick()
+        if (restart) { restart = false; go() }
+      }
+      if (mode === 'trying' && clock > tryEnds) still()
+    }
+    for (const it of all) {
+      try { it.kind.code.animate?.(it.me, seconds) } catch (e) { trouble(e.message, it.kind.key) }
+      art.place(it, mode === 'still' ? 1 : clamp(extra / STEP, 0, 1))
+    }
+    const picked = all.find((i) => i.kind.key === view.part && i.place === view.place) ?? all.find((i) => i.kind.key === view.part)
+    try {
+      art.draw(seconds, { ...view, all, picked, held: !!drag, still: mode === 'still' || mode === 'trying', how, focus: mode === 'still' || mode === 'trying' ? picked ?? all[0] : focus && !focus.gone ? focus : all[0] }, mode === 'still' ? 1 : clamp(extra / STEP, 0, 1))
+    } catch (e) { trouble(e.message) }
+    drawSaying()
+    drawVars()
+    if (now - spoke > 150) {
+      spoke = now
+      if (mode !== 'still') tell('pulse', { glow: [...glowing], judged, vars: Object.fromEntries(tally()), mode })
+      glowing.clear()
+    }
+    requestAnimationFrame(frame)
+  }
+
+  /** New blocks while the game runs. Only what changed starts again. */
+  async function change(m) {
+    const next = m.play
+    const places = JSON.stringify([play.places, play.looks, memory]) !== JSON.stringify([next.places, next.looks, m.memory ?? memory])
+    play = next
+    await understand(m)
+    for (const m of memory) for (const v of m.part === 'game' ? [vars] : those(m.part).map((i) => i.me.vars)) v[m.name] ??= m.start
+    if (mode === 'still' || mode === 'trying') { if (places || mode === 'trying') still(); return }
+    if (mode !== 'playing') return
+    const now = new Map()
+    for (const s of play.board) for (const b of s.blocks) now.set(b.id, JSON.stringify(b))
+    threads = threads.filter((t) => now.get(t.hat) === t.text)
+    endless()
+    for (const k of down) hold(k)
+    drawKeys()
+  }
+  /** Takes in the blocks the AI made. */
+  async function understand({ memory: kept, tools: given, notes: old }) {
+    if (kept) memory = kept
+    const load = async (text) => {
+      if (!made.has(text)) {
+        const url = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }))
+        try { made.set(text, (await import(url)).default) } finally { URL.revokeObjectURL(url) }
+      }
+      return made.get(text)
+    }
+    const all = async (list, each) => {
+      const next = new Map()
+      await Promise.all(Object.entries(list).map(async ([key, v]) => { try { next.set(key, await each(v)) } catch (e) { trouble(e.message, '', key) } }))
+      return next
+    }
+    if (given) tools = await all(given, async (t) => ({ ...t, f: await load(t.code) }))
+    if (old) notes = await all(old, load)
+  }
+
+  // One at a time, because learning new code takes a moment.
+  let turn = Promise.resolve()
+  addEventListener('message', (e) => {
+    if (e.source === parent && e.data?.maker) turn = turn.then(() => hear(e.data))
+  })
+  async function hear(m) {
+    try {
+      if (m.maker === 'open') {
+        kit = { ...kit, ...m.kit }
+        art = kit.view === '3d' ? await make3d(home, kit) : make2d(home, kit)
+        art.resize()
+        addEventListener('resize', () => art.resize())
+        hands(art.canvas)
+        play = m.play ?? play
+        await understand(m)
+        for (const p of m.parts ?? []) try { await learn(p) } catch (err) { trouble(err.message, p.key) }
+        view.part = m.part ?? ''
+        reset()
+        if (!m.testing) requestAnimationFrame(frame)
+        tell('open')
+      } else if (m.maker === 'test') {
+        let errors
+        try { errors = test(await learn(m.part)) } catch (err) { errors = [err.message] }
+        tell('tested', { errors })
+      } else if (m.maker === 'part') {
+        await learn(m.part)
+        if (mode === 'playing') still()
+        else reset()
+      } else if (m.maker === 'rehearse') tell('rehearsed', { errors: rehearse(m.ops) })
+      else if (m.maker === 'play') await change(m)
+      else if (m.maker === 'go') go()
+      else if (m.maker === 'still') still()
+      else if (m.maker === 'try') tryOut(m.block)
+      else if (m.maker === 'look') { if (view.part !== m.part) { view.pan = { x: 0, y: 0 }; view.zoom = 1 } view.part = m.part; view.place = m.place ?? '' }
+      else if (m.maker === 'zoom') view.zoom = clamp(view.zoom * m.by, 0.3, 4)
+    } catch (err) { trouble(err.message, m.part?.key ?? '') }
+  }
+  // For tests: what's going on, as plain numbers.
+  window.makerPeek = () => ({ mode, clock, vars: { ...vars }, parts: all.map((i) => ({ name: i.kind.name, ...Object.fromEntries(STATE.map((k) => [k, Math.round(i.me[k] * 100) / 100])), vars: { ...i.me.vars }, visible: i.me.visible, onGround: i.me.onGround })) })
+  tell('hello')
+}

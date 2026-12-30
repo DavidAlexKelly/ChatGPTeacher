@@ -7,6 +7,7 @@ use crate::{
     builds,
     db::{self, Event, Turn},
     error::{Api, ApiError},
+    maker,
     teacher::{self, check_length, need_active, need_turns_left, screen},
 };
 use axum::{
@@ -15,7 +16,10 @@ use axum::{
     http::StatusCode,
     routing::{get, post},
 };
-use club_core::course::{Answer, Block, BlockKind, Brief, Course};
+use club_core::{
+    course::{Answer, Block, BlockKind, Brief, Course},
+    tweak::Tweak,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -28,6 +32,7 @@ pub fn routes() -> Router<App> {
         .route("/say", post(say))
         .route("/answer", post(answer))
         .route("/checked/{id}", post(checked))
+        .route("/tweak/{id}", post(tweak))
         .route("/restore/{id}", post(restore))
         .route("/open/{id}", post(open))
         .route("/retry", post(retry))
@@ -115,6 +120,16 @@ fn course_view(c: &rusqlite::Connection, id: i64, p: &Course) -> Api<Value> {
         .iter()
         .map(|s| json!({"id": s.id, "piece": s.piece, "concept": s.concept, "why": s.why, "state": s.state}))
         .collect();
+    let making = match builds
+        .iter()
+        .find(|b| b.is_piece() && matches!(b.status.as_str(), "writing" | "checking"))
+    {
+        Some(b) => {
+            json!({"id": b.id, "step": b.step, "kind": b.kind, "status": b.status, "tries": b.tries,
+            "begun": db::early_behind(c, b.id)?.is_some()})
+        }
+        None => Value::Null,
+    };
     let with = |status: &'static str| builds.iter().filter(move |b| b.status == status);
     Ok(json!({
         "id": id,
@@ -124,25 +139,27 @@ fn course_view(c: &rusqlite::Connection, id: i64, p: &Course) -> Api<Value> {
         "current": p.current,
         "finished": p.finished(),
         "version": p.version,
+        "changes": p.version.map(|v| db::tweaks(c, v)).transpose()?.unwrap_or_default(),
         "turns": turns.iter().filter_map(|t| turn_view(t, &builds, Some(t.id) == last, Some(t.id) == question)).collect::<Vec<_>>(),
         "thinking": teacher::waiting(&turns),
         // What's being written or tested for the project itself.
-        "making": builds.iter()
-            .find(|b| b.kind != "demo" && matches!(b.status.as_str(), "writing" | "checking"))
-            .map(|b| json!({"id": b.id, "step": b.step, "kind": b.kind, "status": b.status, "tries": b.tries})),
-        "to_check": with("checking").map(|b| json!({"id": b.id, "tries": b.tries})).collect::<Vec<_>>(),
-        "saves": with("ready").filter(|b| b.kind != "demo")
+        "making": making,
+        // Anything they're waiting for comes before an early build.
+        "to_check": with("checking").filter(|b| !b.is_early()).chain(with("checking").filter(|b| b.is_early())).map(|b| json!({"id": b.id, "tries": b.tries})).collect::<Vec<_>>(),
+        "saves": with("ready").filter(|b| b.is_piece())
             .map(|b| json!({"id": b.id, "step": b.step, "kind": b.kind, "summary": b.summary, "idea": b.idea, "created": b.created}))
             .collect::<Vec<_>>(),
     }))
 }
 
-fn view(app: &App, kid: i64) -> Api<Json<Value>> {
+pub fn view(app: &App, kid: i64) -> Api<Json<Value>> {
     app.db.tx(|c| {
         let k = db::kid(c, kid)?;
         let me = json!({"nickname": k.nickname, "paused": k.paused});
         if k.paused {
-            return Ok(Json(json!({"kid": me, "course": null, "projects": []})));
+            return Ok(Json(
+                json!({"kid": me, "course": null, "projects": [], "make": null, "makes": [], "open": null}),
+            ));
         }
         let all = db::courses(c, kid)?;
         let projects: Vec<_> = all
@@ -160,9 +177,18 @@ fn view(app: &App, kid: i64) -> Api<Json<Value>> {
             Some((id, p)) => course_view(c, *id, p)?,
             None => Value::Null,
         };
-        Ok(Json(
-            json!({"kid": me, "course": course, "projects": projects}),
-        ))
+        let games = maker::makes(c, kid)?;
+        let makes: Vec<_> = games
+            .iter()
+            .map(|(id, _, m)| json!({"id": id, "title": m.title()}))
+            .collect();
+        let make = match games.first() {
+            Some((id, _, m)) => maker::view(c, *id, m)?,
+            None => Value::Null,
+        };
+        Ok(Json(json!({
+            "kid": me, "course": course, "projects": projects, "make": make, "makes": makes, "open": maker::opened(c, kid)?,
+        })))
     })
 }
 
@@ -175,7 +201,8 @@ async fn build(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -
     app.db.tx(|c| {
         need_active(c, kid)?;
         let b = db::kids_build(c, kid, id)?;
-        if !matches!(b.status.as_str(), "checking" | "ready") {
+        // An early one is only for test-running. They haven't earned it yet.
+        if b.status != "checking" && (b.status != "ready" || b.is_early()) {
             return Err(ApiError::missing("build"));
         }
         Ok(Json(json!({"html": db::build_html(c, id)?})))
@@ -186,7 +213,10 @@ async fn build(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -
 async fn draft(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -> Api<Json<Value>> {
     app.db.tx(|c| {
         need_active(c, kid)?;
-        db::kids_build(c, kid, id)
+        if db::kids_build(c, kid, id)?.is_early() {
+            return Err(ApiError::missing("build"));
+        }
+        Ok(())
     })?;
     let text = app.drafts.text(id).unwrap_or_default();
     // Skip the notes to the app at the top, and keep it small.
@@ -295,6 +325,26 @@ async fn checked(
     Json(b): Json<Checked>,
 ) -> Api<Json<Value>> {
     builds::checked(&app, kid, id, b.errors)?;
+    view(&app, kid)
+}
+
+#[derive(Deserialize)]
+struct Changes {
+    changes: Vec<Tweak>,
+}
+
+async fn tweak(
+    State(app): State<App>,
+    KidId(kid): KidId,
+    Path(id): Path<i64>,
+    Json(b): Json<Changes>,
+) -> Api<Json<Value>> {
+    // Words a child writes into their project are still words a child wrote.
+    let words: Vec<&str> = b.changes.iter().map(|t| t.new.as_str()).collect();
+    let words = words.join("\n");
+    check_length(&words)?;
+    screen(&app, kid, &words)?;
+    builds::tweak(&app, kid, id, b.changes)?;
     view(&app, kid)
 }
 

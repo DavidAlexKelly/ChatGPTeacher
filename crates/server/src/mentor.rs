@@ -5,7 +5,7 @@ use crate::{
     auth::{self, Mentor},
     db,
     error::{Api, ApiError},
-    teacher,
+    maker, teacher,
 };
 use axum::{
     Json, Router,
@@ -25,6 +25,7 @@ pub fn routes() -> Router<App> {
         .route("/kids/{id}/pause", post(pause))
         .route("/kids/{id}/export", get(export))
         .route("/builds/{id}", get(build))
+        .route("/makes/{id}", get(make))
         .route("/notes", get(notes).post(add_note))
         .route("/notes/{id}", post(switch_note))
         .route("/mentors", post(add_mentor))
@@ -45,11 +46,17 @@ async fn overview(State(app): State<App>, _: Mentor) -> Api<Json<Value>> {
                     "finished": p.finished(),
                 })
             });
+            let game = match maker::makes(c, k.id)?.into_iter().next() {
+                Some((id, _, m)) if maker::opened(c, k.id)? == Some("maker") => {
+                    json!({"title": m.title(), "ideas": maker::in_words(c, id)?.1})
+                }
+                _ => Value::Null,
+            };
             let flags = db::flags(c, k.id)?
                 .iter()
                 .filter(|f| f.resolved.is_none())
                 .count();
-            out.push(json!({"kid": k, "project": project, "open_flags": flags}));
+            out.push(json!({"kid": k, "project": project, "game": game, "open_flags": flags}));
         }
         Ok(Json(json!({ "kids": out })))
     })
@@ -61,10 +68,13 @@ fn detail(app: &App, id: i64, with_files: bool) -> Api<Json<Value>> {
     app.db.tx(|c| {
         let mut projects = vec![];
         for (pid, p) in db::courses(c, id)? {
-            let mut builds = json!(db::builds(c, pid)?);
+            // An early build is an unfinished copy of one that's already listed.
+            let mut builds = db::builds(c, pid)?;
+            builds.retain(|b| with_files || !b.is_early());
+            let mut builds = json!(builds);
             if with_files {
                 for b in builds.as_array_mut().into_iter().flatten() {
-                    b["html"] = json!(db::build_html(c, b["id"].as_i64().unwrap_or(0))?);
+                    b["html"] = json!(db::tweaked_html(c, b["id"].as_i64().unwrap_or(0))?);
                 }
             }
             projects.push(json!({
@@ -73,7 +83,7 @@ fn detail(app: &App, id: i64, with_files: bool) -> Api<Json<Value>> {
             }));
         }
         Ok(Json(json!({
-            "kid": db::kid(c, id)?, "projects": projects, "notes": db::notes(c, Some(id))?,
+            "kid": db::kid(c, id)?, "projects": projects, "makes": maker::detail(c, id, with_files)?, "open": maker::opened(c, id)?, "notes": db::notes(c, Some(id))?,
             "flags": db::flags(c, id)?, "log": db::log_lines(c, id)?, "usage": db::usage(c, id)?,
         })))
     })
@@ -158,6 +168,7 @@ async fn pause(
     app.changed(id);
     // Anything they were waiting for when they were paused.
     teacher::kick(&app, id);
+    maker::kick(&app, id);
     detail(&app, id, false)
 }
 
@@ -169,8 +180,13 @@ async fn export(State(app): State<App>, _: Mentor, Path(id): Path<i64>) -> Api<J
 async fn build(State(app): State<App>, _: Mentor, Path(id): Path<i64>) -> Api<Json<Value>> {
     app.db.tx(|c| {
         db::build(c, id)?;
-        Ok(Json(json!({"html": db::build_html(c, id)?})))
+        Ok(Json(json!({"html": db::tweaked_html(c, id)?})))
     })
+}
+
+/// One of a child's Maker games, to play it.
+async fn make(State(app): State<App>, _: Mentor, Path(id): Path<i64>) -> Api<Json<Value>> {
+    app.db.tx(|c| Ok(Json(maker::whole(c, id)?)))
 }
 
 async fn notes(State(app): State<App>, _: Mentor) -> Api<Json<Value>> {

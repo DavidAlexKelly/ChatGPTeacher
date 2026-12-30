@@ -20,6 +20,8 @@ const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const MAX_TOKENS: i64 = 16_000;
 /// A whole project file, plus thinking. Needs streaming.
 const MAX_BUILD_TOKENS: i64 = 128_000;
+/// One part of a Maker game, plus thinking.
+const MAX_PART_TOKENS: i64 = 48_000;
 
 pub struct Claude {
     client: Client,
@@ -89,6 +91,60 @@ impl Claude {
             .fallbacks(BetaFallbacksParam::Default)
     }
 
+    /// One structured answer from the large model.
+    async fn big_json<T>(&self, system: &str, input: String, m: &Meter) -> AiResult<T>
+    where
+        T: DeserializeOwned + JsonSchema + Send + 'static,
+    {
+        let messages = vec![BetaMessageParam::user(input)];
+        let reply = self
+            .client
+            .beta()
+            .messages()
+            .parse::<T>(self.big(system.into(), messages, MAX_TOKENS))
+            .await
+            .map_err(failed)?;
+        m.add(used(MAIN_MODEL, &reply.message.usage));
+        if reply.message.stop_reason != Some(beta::BetaStopReason::EndTurn) {
+            return Err(AiError(format!(
+                "stopped early: {:?}",
+                reply.message.stop_reason
+            )));
+        }
+        reply.parsed_output.map_err(failed)
+    }
+
+    /// A long answer, bit by bit so it can't time out.
+    async fn long_text(
+        &self,
+        system: String,
+        input: String,
+        max_tokens: i64,
+        on_text: &(dyn Fn(&str) + Send + Sync),
+        m: &Meter,
+    ) -> AiResult<String> {
+        let params = self.big(system, vec![BetaMessageParam::user(input)], max_tokens);
+        let mut stream = self
+            .client
+            .beta()
+            .messages()
+            .create_stream(params)
+            .accumulate()
+            .await
+            .map_err(failed)?;
+        while let Some(event) = stream.try_next().await.map_err(failed)? {
+            if let Some(t) = event.text_delta() {
+                on_text(t);
+            }
+        }
+        let reply = stream.final_message().await.map_err(failed)?;
+        m.add(used(MAIN_MODEL, &reply.usage));
+        if reply.stop_reason != Some(beta::BetaStopReason::EndTurn) {
+            return Err(AiError(format!("stopped early: {:?}", reply.stop_reason)));
+        }
+        Ok(reply.text())
+    }
+
     async fn small_json<T>(&self, system: &str, input: String, m: &Meter) -> AiResult<T>
     where
         T: DeserializeOwned + JsonSchema + Send + 'static,
@@ -125,6 +181,8 @@ impl Claude {
 fn build_request(job: &BuildJob) -> String {
     let what = match job.kind.as_str() {
         "demo" => "a small demo for a lesson",
+        "early" => "an early version of the next piece",
+        "reward" if job.begun => "the finishing touches to the next piece",
         "change" => "a change to the project",
         _ => "the next piece of the project",
     };
@@ -137,6 +195,19 @@ fn build_request(job: &BuildJob) -> String {
     if !job.html.is_empty() {
         s.push_str(&format!("\n<current_file>\n{}\n</current_file>", job.html));
     }
+    if !job.core.is_empty() {
+        s.push_str(&format!(
+            "\n<core_lines_so_far>\n{}\n</core_lines_so_far>",
+            job.core
+        ));
+    }
+    if !job.keep.is_empty() {
+        s.push_str("\n<changes_to_keep>\n");
+        for (before, now) in &job.keep {
+            s.push_str(&format!("{} -> {}\n", esc(before), esc(now)));
+        }
+        s.push_str("</changes_to_keep>");
+    }
     if !job.errors.is_empty() {
         s.push_str("\n<problems>\nYour last try didn't work. Fix these:\n");
         for e in &job.errors {
@@ -144,6 +215,150 @@ fn build_request(job: &BuildJob) -> String {
         }
         s.push_str("</problems>");
     }
+    s
+}
+
+fn turned_down(reason: Option<&str>) -> String {
+    reason.map_or_else(String::new, |r| {
+        format!(
+            "\n<turned_down>\nYour last answer was turned down, and nobody has seen it: {}\nWrite a new one that fixes this.\n</turned_down>",
+            esc(r)
+        )
+    })
+}
+
+/// What the part maker is given.
+fn part_request(job: &PartJob) -> String {
+    let view = match job.view {
+        View::ThreeD => "3d",
+        View::Side => "side",
+        View::Top => "top",
+    };
+    let mut s = format!(
+        "<view>{view}</view>\n<age>{}</age>\n<game>{}</game>\n<other_parts>{}</other_parts>\n<part>\nName: {}\nLooks like: {}\nCan do: {}\n</part>",
+        job.age,
+        esc(&job.idea),
+        esc(&job.others.join(", ")),
+        esc(&job.name),
+        esc(&job.looks),
+        esc(&job.does)
+    );
+    if !job.current.is_empty() {
+        s.push_str(&format!(
+            "\n<the_part_now>\n{}\n</the_part_now>\n<change>Add this, and keep everything else as it is: {}</change>\n<moves_in_use>{}</moves_in_use>",
+            job.current,
+            esc(&job.change),
+            job.used.join(", ")
+        ));
+    }
+    if !job.errors.is_empty() {
+        if !job.failed.is_empty() {
+            s.push_str(&format!(
+                "\n<your_last_try>\n{}\n</your_last_try>",
+                job.failed
+            ));
+        }
+        s.push_str("\n<problems>\nYour last try didn't work. Fix these:\n");
+        for e in &job.errors {
+            s.push_str(&format!("- {}\n", esc(e)));
+        }
+        s.push_str("</problems>");
+    }
+    s
+}
+
+/// What the block maker is given.
+fn blocks_request(job: &BlocksJob) -> String {
+    let view = match job.view {
+        View::ThreeD => "3d",
+        View::Side => "side",
+        View::Top => "top",
+    };
+    let mut s = format!(
+        "<view>{view}</view>\n<age>{}</age>\n<game_idea>{}</game_idea>\n<things>\n",
+        job.age,
+        esc(&job.idea)
+    );
+    for (name, about) in &job.parts {
+        s.push_str(&format!("{}: ", esc(name)));
+        match about {
+            None => s.push_str("still being made\n"),
+            Some(a) => s.push_str(&format!(
+                "{} Size {} × {} × {} (wide, long, tall).{}{}{}\n",
+                esc(&a.summary),
+                a.size.wide,
+                a.size.long,
+                a.size.tall,
+                if a.solid { " Solid." } else { "" },
+                if a.falls { " Falls." } else { "" },
+                if a.ground { " A floor." } else { "" },
+            )),
+        }
+    }
+    s.push_str("</things>\n<blocks_they_have>\n");
+    for (id, says) in &job.have {
+        s.push_str(&format!("{id}: {}\n", esc(says)));
+    }
+    s.push_str(&format!(
+        "</blocks_they_have>\n<remembered_already>\n{}\n</remembered_already>\n<joined_so_far>\n{}</joined_so_far>\n",
+        esc(&job.memory.join("\n")),
+        esc(&job.game)
+    ));
+    s.push_str(&match &job.wanted {
+        Wanted::Start => "<wanted>start</wanted>".to_string(),
+        Wanted::Feature(t) => format!(
+            "<wanted>feature</wanted>\n<described>{}</described>",
+            esc(t)
+        ),
+        Wanted::Mend(t, error) => format!(
+            "<wanted>mend</wanted>\n<block>{}</block>\n<went_wrong>{}</went_wrong>",
+            esc(&serde_json::to_string(t).unwrap_or_default()),
+            esc(error)
+        ),
+    });
+    if let Some((kit, errors)) = &job.failed {
+        s.push_str(&format!(
+            "\n<your_last_try>{}</your_last_try>\n<problems>\n",
+            esc(&serde_json::to_string(kit).unwrap_or_default())
+        ));
+        for (id, e) in errors {
+            s.push_str(&format!("{id}: {}\n", esc(e)));
+        }
+        s.push_str("</problems>");
+    }
+    s
+}
+
+/// What the helper is given.
+fn help_request(job: &HelpJob) -> String {
+    let mut s = format!(
+        "<age>{}</age>\n<coding_before>{}</coding_before>\n<game_idea>{}</game_idea>\n<parts>\n",
+        job.age,
+        job.experience,
+        esc(&job.idea)
+    );
+    for (name, blocks) in &job.parts {
+        let blocks = if blocks.is_empty() {
+            "no moves of its own".into()
+        } else {
+            blocks.join("; ")
+        };
+        s.push_str(&format!("{}: {}\n", esc(name), esc(&blocks)));
+    }
+    s.push_str(&format!(
+        "</parts>\n<blocks_they_can_use>\n{}\n</blocks_they_can_use>\n<their_blocks>\n{}</their_blocks>\n<last_time_they_played>\n{}</last_time_they_played>\n<conversation>\n",
+        esc(&job.blocks.join("\n")),
+        esc(&job.game),
+        esc(&job.seen)
+    ));
+    for (child, text) in &job.talk {
+        let who = if *child { "child" } else { "you" };
+        s.push_str(&format!("<{who}>{}</{who}>\n", esc(text)));
+    }
+    s.push_str(&format!(
+        "</conversation>\n<asked_since_last_change>{}</asked_since_last_change>",
+        job.asked
+    ));
     s
 }
 
@@ -245,30 +460,14 @@ impl Model for Claude {
         on_text: &(dyn Fn(&str) + Send + Sync),
         m: &Meter,
     ) -> AiResult<String> {
-        let params = self.big(
+        self.long_text(
             self.skills.text("builder").into(),
-            vec![BetaMessageParam::user(build_request(job))],
+            build_request(job),
             MAX_BUILD_TOKENS,
-        );
-        let mut stream = self
-            .client
-            .beta()
-            .messages()
-            .create_stream(params)
-            .accumulate()
-            .await
-            .map_err(failed)?;
-        while let Some(event) = stream.try_next().await.map_err(failed)? {
-            if let Some(t) = event.text_delta() {
-                on_text(t);
-            }
-        }
-        let reply = stream.final_message().await.map_err(failed)?;
-        m.add(used(MAIN_MODEL, &reply.usage));
-        if reply.stop_reason != Some(beta::BetaStopReason::EndTurn) {
-            return Err(AiError(format!("stopped early: {:?}", reply.stop_reason)));
-        }
-        Ok(reply.text())
+            on_text,
+            m,
+        )
+        .await
     }
 
     async fn check_build(&self, job: &BuildJob, html: &str, m: &Meter) -> AiResult<Verdict> {
@@ -280,6 +479,60 @@ impl Model for Claude {
         );
         let out: CheckOut = self
             .small_json(self.skills.text("build-checker"), input, m)
+            .await?;
+        Ok(Verdict {
+            ok: out.ok,
+            reason: out.reason,
+        })
+    }
+
+    async fn kit(&self, job: &KitJob, rejected: Option<&str>, m: &Meter) -> AiResult<Kit> {
+        let input = format!(
+            "<age>{}</age>\n<coding_before>{}</coding_before>\n<child_wants>{}</child_wants>{}",
+            job.age,
+            job.experience,
+            esc(&job.idea),
+            turned_down(rejected)
+        );
+        self.big_json(self.skills.text("kit"), input, m).await
+    }
+
+    async fn part(&self, job: &PartJob, m: &Meter) -> AiResult<String> {
+        let mut system = self.skills.text("parts").to_string();
+        for p in crate::kits::examples(job.view) {
+            system.push_str(&format!("\n\n<example>\n{}\n</example>", p.trim()));
+        }
+        self.long_text(system, part_request(job), MAX_PART_TOKENS, &|_| {}, m)
+            .await
+    }
+
+    async fn blocks(
+        &self,
+        job: &BlocksJob,
+        rejected: Option<&str>,
+        m: &Meter,
+    ) -> AiResult<Toolkit> {
+        let made = serde_json::to_string(crate::kits::tools()).map_err(failed)?;
+        let system = format!(
+            "{}\n\n<examples>\n{made}\n</examples>",
+            self.skills.text("blocks")
+        );
+        let input = blocks_request(job) + &turned_down(rejected);
+        self.big_json(&system, input, m).await
+    }
+
+    async fn help(&self, job: &HelpJob, rejected: Option<&str>, m: &Meter) -> AiResult<Help> {
+        let input = help_request(job) + &turned_down(rejected);
+        self.big_json(self.skills.text("helper"), input, m).await
+    }
+
+    async fn check_maker(&self, what: &str, age: u8, made: &str, m: &Meter) -> AiResult<Verdict> {
+        let input = format!(
+            "<what>{what}</what>\n<age>{age}</age>\n<made>\n{}\n</made>",
+            esc(made)
+        );
+        let out: CheckOut = self
+            .small_json(self.skills.text("maker-checker"), input, m)
             .await?;
         Ok(Verdict {
             ok: out.ok,

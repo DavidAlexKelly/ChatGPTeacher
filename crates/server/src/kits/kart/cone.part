@@ -1,0 +1,43 @@
+<about>
+{
+  "summary": "A traffic cone. Good for marking places on the track.",
+  "size": { "wide": 1.4, "long": 1.4, "tall": 1.9 },
+  "colours": { "cone": "#ff7b00", "stripe": "#ffffff" },
+  "solid": false, "falls": false, "ground": false, "turns": "spin",
+  "blocks": [
+    { "id": "wobble", "says": "wobble", "kind": "do", "held": false, "inputs": [], "tip": "Rocks from side to side." },
+    { "id": "fall", "says": "fall over", "kind": "do", "held": false, "inputs": [], "tip": "Tips onto its side." },
+    { "id": "stand", "says": "stand up", "kind": "do", "held": false, "inputs": [], "tip": "Gets back up after falling over." }
+  ]
+}
+</about>
+<code>
+export default {
+  look({ THREE, colours, parts }) {
+    const paint = (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.6 })
+    const all = new THREE.Group()
+    const cone = new THREE.Group()
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.14, 1.4), paint(colours.cone))
+    base.position.y = 0.07
+    const body = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.7, 24), paint(colours.cone))
+    body.position.y = 0.98
+    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.235, 0.35, 0.38, 24), paint(colours.stripe))
+    stripe.position.y = 0.9
+    cone.add(base, body, stripe)
+    all.add(cone)
+    parts.cone = cone
+    return all
+  },
+  animate(me, seconds) {
+    const lean = me.data.down ? 1.45 : 0
+    me.data.lean = (me.data.lean ?? 0) + (lean - (me.data.lean ?? 0)) * Math.min(1, seconds * 9)
+    me.data.shake = Math.max(0, (me.data.shake ?? 0) - seconds)
+    me.parts.cone.rotation.z = me.data.lean + Math.sin(me.data.shake * 25) * me.data.shake * 0.4
+  },
+  blocks: {
+    wobble(me) { me.data.shake = 1; me.sound('boing') },
+    fall(me) { if (!me.data.down) me.sound('pop'); me.data.down = true },
+    stand(me) { me.data.down = false; me.data.shake = 0.3 },
+  },
+}
+</code>

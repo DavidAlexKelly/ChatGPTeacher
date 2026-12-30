@@ -12,19 +12,28 @@
     "libs": "node scripts/libs.mjs"
   },
   "devDependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0",
     "@playwright/test": "1.63.0",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^26.6.12",
+    "chart.js": "^4.6.4",
+    "d3": "^7.9.2",
+    "matter-js": "^0.20.0",
+    "phaser": "^3.90.0",
     "pyodide": "^314.0.8",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "three": "^0.188.0",
+    "tone": "^15.1.22",
+    "topojson-client": "^3.1.0",
     "typescript": "5.9",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "world-atlas": "^2.0.2"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
-    "acorn": "^8.19.2"
+    "acorn": "^8.19.2",
+    "blockly": "^13.5.1"
   }
 }

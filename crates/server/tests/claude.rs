@@ -4,7 +4,10 @@ use anthropic::{
     types::{beta::messages::BetaMessage, messages::Message},
 };
 use club_core::course::{Brief, Course, Experience, Lesson};
-use club_server::ai::{BuildJob, Meter, Model, Role, TeachJob, claude::Claude, skills::Skills};
+use club_server::ai::{
+    BlocksJob, BuildJob, HelpJob, KitJob, Meter, Model, PartJob, Role, TeachJob, Wanted,
+    claude::Claude, skills::Skills,
+};
 
 const LESSON: &str = r#"{"blocks":[{"kind":"say","text":"Hi","options":[],"lines":[]}],"title":"T","plan":[],
     "working_on":1,"understood":false,"evidence":"","build":"","remember":[],"forget":[],"notes_used":[]}"#;
@@ -35,6 +38,9 @@ fn build_job() -> BuildJob {
         age: 11,
         title: "T".into(),
         html: "<html>old</html>".into(),
+        core: "let a = 1".into(),
+        begun: false,
+        keep: vec![],
         errors: vec!["x is not defined".into()],
     }
 }
@@ -148,6 +154,33 @@ async fn a_build_is_streamed_with_the_file_and_what_broke() {
 }
 
 #[tokio::test]
+async fn finishing_an_early_build_says_so() {
+    let api = MockHttpClient::new();
+    let ask = async |job: BuildJob| {
+        api.push_json(400, "{}");
+        let sent = claude(&api).build(&job, &|_| {}, &Meter::default()).await;
+        assert!(sent.is_err());
+        api.last_request().json()["messages"].to_string()
+    };
+    let begun = BuildJob {
+        kind: "reward".into(),
+        begun: true,
+        keep: vec![("a < 1".into(), "a < 2".into())],
+        ..build_job()
+    };
+    let asked = ask(begun).await;
+    assert!(asked.contains("<job>the finishing touches to the next piece</job>"));
+    assert!(asked.contains("a &lt; 1 -> a &lt; 2"), "{asked}");
+    let early = BuildJob {
+        kind: "early".into(),
+        ..build_job()
+    };
+    let asked = ask(early).await;
+    assert!(asked.contains("<job>an early version of the next piece</job>"));
+    assert!(!asked.contains("changes_to_keep"));
+}
+
+#[tokio::test]
 async fn startup_check_tells_bad_keys_from_bad_luck() {
     let error =
         |kind: &str| format!(r#"{{"type":"error","error":{{"type":"{kind}","message":"no"}}}}"#);
@@ -166,4 +199,154 @@ async fn startup_check_tells_bad_keys_from_bad_luck() {
     );
     assert!(a.is_err() && b.is_err());
     assert!(c.unwrap().is_some());
+}
+
+/// Every object in a schema must list all its fields and allow no others.
+fn strict(v: &serde_json::Value) {
+    if let Some(o) = v.as_object() {
+        if let Some(p) = v["properties"].as_object() {
+            assert_eq!(v["additionalProperties"], false, "{v}");
+            assert_eq!(
+                v["required"].as_array().map_or(0, |r| r.len()),
+                p.len(),
+                "{v}"
+            );
+        }
+        o.values().for_each(strict);
+    } else if let Some(a) = v.as_array() {
+        a.iter().for_each(strict);
+    }
+}
+
+#[tokio::test]
+async fn maker_requests_have_the_right_shape() {
+    let api = MockHttpClient::new();
+    let c = claude(&api);
+    let m = Meter::default();
+    let kit = club_server::kits::find("kart").unwrap().kit().unwrap();
+    api.push_message(BetaMessage::mock(serde_json::to_string(&kit).unwrap()));
+    let job = KitJob {
+        idea: "a <kart> game".into(),
+        age: 9,
+        experience: "none".into(),
+    };
+    assert_eq!(c.kit(&job, Some("too many"), &m).await.unwrap(), kit);
+    let sent = api.last_request().json();
+    assert_eq!(sent["model"], "claude-opus-5-6");
+    strict(&sent["output_config"]["format"]["schema"]);
+    let asked = sent["messages"].to_string();
+    assert!(
+        asked.contains("a &lt;kart&gt; game") && asked.contains("too many"),
+        "{asked}"
+    );
+
+    let help = r#"{"say":"Look at the if","example":["if (space is held)"],"make":{"what":"nothing","part":"","icon":"","looks":"","does":""}}"#;
+    api.push_message(BetaMessage::mock(help));
+    let job = HelpJob {
+        idea: "karts".into(),
+        age: 9,
+        experience: "none".into(),
+        parts: vec![("Kart".into(), vec!["speed up by [amount]".into()])],
+        blocks: vec!["spin [who] round".into()],
+        game: "all the time".into(),
+        seen: "it stood still".into(),
+        talk: vec![(true, "why </talk> no".into())],
+        asked: 2,
+    };
+    assert_eq!(c.help(&job, None, &m).await.unwrap().say, "Look at the if");
+    let sent = api.last_request().json();
+    strict(&sent["output_config"]["format"]["schema"]);
+    let asked = sent["messages"].to_string();
+    for part in [
+        "speed up by",
+        "spin [who] round",
+        "all the time",
+        "it stood still",
+        "why &lt;/talk&gt; no",
+    ] {
+        assert!(asked.contains(part), "{part}: {asked}");
+    }
+
+    let kit_of = club_core::tools::Toolkit {
+        say: "Here you go".into(),
+        blocks: vec![club_server::kits::tool("takeHealth").unwrap().clone()],
+        already: vec!["t4".into()],
+    };
+    api.push_message(BetaMessage::mock(serde_json::to_string(&kit_of).unwrap()));
+    let about = club_core::maker::read_part(club_server::kits::find("kart").unwrap().parts[2])
+        .unwrap()
+        .0;
+    let mut job = BlocksJob {
+        idea: "karts".into(),
+        age: 9,
+        view: kit.view,
+        parts: vec![("Cone".into(), Some(about)), ("Kart".into(), None)],
+        have: vec![("t4".into(), "spin [who] round".into())],
+        memory: vec!["the game: vars.score (score), starts at 0".into()],
+        game: "when Kart touches Cone".into(),
+        wanted: Wanted::Feature("it goes bang </described>".into()),
+        failed: Some((
+            kit_of.clone(),
+            [("takeHealth".to_string(), "nope is not defined".to_string())].into(),
+        )),
+    };
+    assert_eq!(c.blocks(&job, Some("too long"), &m).await.unwrap(), kit_of);
+    let sent = api.last_request().json();
+    strict(&sent["output_config"]["format"]["schema"]);
+    assert!(sent["system"].to_string().contains("takeHealth"));
+    let asked = sent["messages"].to_string();
+    for part in [
+        "Kart: still being made",
+        "t4: spin [who] round",
+        "vars.score",
+        "when Kart touches Cone",
+        "it goes bang &lt;/described&gt;",
+        "takeHealth: nope is not defined",
+        "too long",
+    ] {
+        assert!(asked.contains(part), "{part}: {asked}");
+    }
+    job.wanted = Wanted::Mend(kit_of.blocks[0].clone(), "it broke".into());
+    api.push_message(BetaMessage::mock(serde_json::to_string(&kit_of).unwrap()));
+    c.blocks(&job, None, &m).await.unwrap();
+    let asked = api.last_request().json()["messages"].to_string();
+    assert!(asked.contains("<wanted>mend</wanted>") && asked.contains("it broke"));
+
+    api.push_message(Message::mock(r#"{"reason":"","ok":true}"#));
+    assert!(c.check_maker("parts", 9, "<b>", &m).await.unwrap().ok);
+    let sent = api.last_request().json();
+    assert_eq!(sent["model"], "claude-haiku-5-5");
+    assert!(sent["messages"].to_string().contains("&lt;b&gt;"));
+
+    // A part comes back as code, so the request streams. Failing is enough to see it.
+    api.push_json(400, "{}");
+    let job = PartJob {
+        idea: "karts".into(),
+        age: 9,
+        view: kit.view,
+        name: "Kart".into(),
+        looks: "a <red> kart".into(),
+        does: "speed up".into(),
+        others: vec!["Track".into()],
+        current: "export default 1".into(),
+        change: "honk".into(),
+        used: vec!["speedUp".into()],
+        failed: "broken()".into(),
+        errors: vec!["broken is not defined".into()],
+    };
+    assert!(c.part(&job, &m).await.is_err());
+    let sent = api.last_request().json();
+    assert_eq!(sent["stream"], true);
+    let asked = sent["messages"].to_string();
+    for part in [
+        "a &lt;red&gt; kart",
+        "export default 1",
+        "honk",
+        "speedUp",
+        "broken()",
+        "broken is not defined",
+    ] {
+        assert!(asked.contains(part), "{part}: {asked}");
+    }
+    assert!(sent["system"].to_string().contains("<example>"));
 }

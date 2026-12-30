@@ -1,0 +1,40 @@
+<about>
+{
+  "summary": "A gold coin to collect.",
+  "size": { "wide": 0.9, "long": 0.9, "tall": 0.9 },
+  "colours": { "coin": "#ffc300", "star": "#fff3b0" },
+  "solid": false, "falls": false, "ground": false, "turns": "never",
+  "blocks": [
+    { "id": "spin", "says": "spin", "kind": "do", "held": false, "inputs": [], "tip": "Whirls round once." }
+  ]
+}
+</about>
+<code>
+export default {
+  draw(pen, me, { colours }) {
+    pen.translate(0, -22)
+    pen.scale(Math.cos((me.data.spin ?? 0) * 12) || 0.01, 1)
+    pen.fillStyle = colours.coin
+    pen.strokeStyle = '#c98a00'
+    pen.lineWidth = 3
+    pen.beginPath()
+    pen.arc(0, 0, 20, 0, 7)
+    pen.fill()
+    pen.stroke()
+    pen.fillStyle = colours.star
+    pen.beginPath()
+    for (let i = 0; i < 10; i++) {
+      const far = i % 2 ? 5 : 12
+      const a = (i * Math.PI) / 5 - Math.PI / 2
+      pen.lineTo(Math.cos(a) * far, Math.sin(a) * far)
+    }
+    pen.fill()
+  },
+  animate(me, seconds) {
+    me.data.spin = Math.max(0, (me.data.spin ?? 0) - seconds)
+  },
+  blocks: {
+    spin(me) { me.data.spin = Math.PI / 3 },
+  },
+}
+</code>

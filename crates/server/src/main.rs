@@ -99,9 +99,15 @@ async fn run() -> Result<(), Failure> {
             "No built screens found, so this only serves the API. See README.md to build them."
         );
     }
-    let lib = args.lib_dir.join("three").exists().then_some(args.lib_dir);
+    let lib = args
+        .lib_dir
+        .join("imports.json")
+        .exists()
+        .then_some(args.lib_dir);
     if lib.is_none() {
-        println!("No libraries found, so projects can't use 3D or Python. See README.md.");
+        println!(
+            "No libraries found, so projects can't use 3D, game engines, Python and so on. See README.md."
+        );
     }
     teacher::resume(&app).map_err(|e| e.1)?;
     let listener = tokio::net::TcpListener::bind(args.bind).await?;

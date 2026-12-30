@@ -1,0 +1,45 @@
+[
+  { "op": "start", "drawer": "When", "kind": "hat", "says": "when the game starts", "sub": ["do"], "often": "once, when the game starts", "tip": "Happens once, when you press Play." },
+  { "op": "hit", "drawer": "When", "kind": "hat", "says": "when [a] touches [b]", "in": { "a": { "type": "part" }, "b": { "type": "part", "second": true, "any": true } }, "sub": ["do"], "often": "once, each time they start to touch", "tip": "Happens once each time they bump into each other." },
+  { "op": "key", "drawer": "When", "kind": "hat", "says": "when [key] is pressed", "in": { "key": { "type": "key", "start": "space" } }, "sub": ["do"], "often": "once, each time the key goes down", "tip": "Happens once each time the key goes down. Good for jumping or shooting." },
+  { "op": "hold", "drawer": "When", "kind": "hat", "says": "while [key] is held", "in": { "key": { "type": "key", "start": "w" } }, "sub": ["do"], "often": "again and again", "tip": "Keeps happening for as long as the key is down. Good for moving." },
+  { "op": "letgo", "drawer": "When", "kind": "hat", "says": "when [key] is let go", "in": { "key": { "type": "key", "start": "w" } }, "sub": ["do"], "often": "once, each time the key comes up", "tip": "Happens once each time the key comes back up." },
+  { "op": "tapped", "drawer": "When", "kind": "hat", "says": "when [part] is tapped", "in": { "part": { "type": "part" } }, "sub": ["do"], "often": "once for each tap", "tip": "Happens once each time you tap or click it." },
+  { "op": "apart", "drawer": "When", "kind": "hat", "says": "when [a] stops touching [b]", "in": { "a": { "type": "part" }, "b": { "type": "part", "second": true, "any": true } }, "sub": ["do"], "often": "once, each time they come apart", "tip": "Happens once each time they come apart." },
+  { "op": "whenever", "drawer": "When", "kind": "hat", "says": "when [test]", "in": { "test": { "type": "ask" } }, "sub": ["do"], "often": "once, each time it becomes true", "tip": "Happens once each time the check inside becomes true, such as landing or running out of health." },
+  { "op": "every", "drawer": "When", "kind": "hat", "says": "every [seconds] seconds", "in": { "seconds": { "type": "number", "start": 2 } }, "sub": ["do"], "often": "once every few seconds", "tip": "Happens over and over, with a gap in between." },
+  { "op": "always", "drawer": "When", "kind": "hat", "says": "all the time", "sub": ["do"], "often": "again and again", "tip": "Never stops while the game is playing. Good for chasing." },
+  { "op": "made", "drawer": "When", "kind": "hat", "says": "when a new [part] appears", "in": { "part": { "type": "part" } }, "sub": ["do"], "often": "once for each new one", "tip": "Happens once for each extra one your blocks make." },
+
+  { "op": "if", "drawer": "If", "kind": "do", "says": "if [test]", "in": { "test": { "type": "ask" } }, "sub": ["do"], "offer": ["touching", "down", "compare", "near"], "tip": "Only does what's inside when the check is true. It can go inside another block, or stand by itself." },
+  { "op": "elseif", "drawer": "If", "kind": "do", "says": "or else if [test]", "in": { "test": { "type": "ask" } }, "sub": ["do"], "tip": "Goes right under an if. Only checked when the if wasn't true." },
+  { "op": "else", "drawer": "If", "kind": "do", "says": "or else", "sub": ["do"], "tip": "Goes right under an if. Happens when the if wasn't true." },
+  { "op": "touching", "drawer": "If", "kind": "ask", "says": "[a] is touching [b]", "in": { "a": { "type": "part" }, "b": { "type": "part", "second": true, "any": true } }, "tip": "True while they touch." },
+  { "op": "near", "drawer": "If", "kind": "ask", "says": "[a] is within [steps] steps of [b]", "in": { "a": { "type": "part" }, "steps": { "type": "number", "start": 5 }, "b": { "type": "part", "second": true } }, "tip": "True while they're that close, measured from their edges. If there are lots of them, any of them counts." },
+  { "op": "down", "drawer": "If", "kind": "ask", "says": "[key] is held", "in": { "key": { "type": "key", "start": "w" } }, "tip": "True while the key is down." },
+  { "op": "compare", "drawer": "If", "kind": "ask", "says": "[a] [sign] [b]", "in": { "a": { "type": "number", "start": 0 }, "sign": { "type": "pick", "options": [["=", "="], [">", "is more than"], ["<", "is less than"]], "start": "<" }, "b": { "type": "number", "start": 1 } }, "tip": "Compares two numbers. Put something from Numbers in the first gap, such as health." },
+  { "op": "both", "drawer": "If", "kind": "ask", "says": "[a] and [b]", "in": { "a": { "type": "ask" }, "b": { "type": "ask" } }, "tip": "True when both are true." },
+  { "op": "either", "drawer": "If", "kind": "ask", "says": "[a] or [b]", "in": { "a": { "type": "ask" }, "b": { "type": "ask" } }, "tip": "True when at least one is true." },
+  { "op": "not", "drawer": "If", "kind": "ask", "says": "not [a]", "in": { "a": { "type": "ask" } }, "tip": "Turns true into false, and false into true." },
+  { "op": "chance", "drawer": "If", "kind": "ask", "says": "lucky, [percent] times in 100", "in": { "percent": { "type": "number", "start": 50 } }, "tip": "True by chance, a bit like rolling dice." },
+
+  { "op": "effect", "drawer": "", "kind": "do", "says": "", "text": true, "tip": "Your words, from before there were blocks for things to do. If it worked then, it still does. To change it, describe it with + Describe a feature and use the new blocks." },
+  { "op": "check", "drawer": "", "kind": "ask", "says": "", "text": true, "tip": "Your words, from before there were blocks for things to do. If it worked then, it still does. To change it, describe it with + Describe a feature and use the new blocks." },
+  { "op": "wait", "drawer": "Actions", "kind": "do", "says": "wait [seconds] seconds", "in": { "seconds": { "type": "number", "start": 1 } }, "tip": "Pauses before the next thing in this block. Everything else carries on." },
+  { "op": "say", "drawer": "Actions", "kind": "do", "says": "[who] says [text]", "in": { "who": { "type": "part" }, "text": { "type": "words", "start": "Hello!" } }, "tip": "Shows a speech bubble for two seconds." },
+  { "op": "show", "drawer": "Actions", "kind": "do", "says": "show [text] on screen", "in": { "text": { "type": "words", "start": "Well done!" } }, "tip": "Shows big words for two seconds." },
+  { "op": "win", "drawer": "Actions", "kind": "do", "says": "win the game", "tip": "Ends the game, happily." },
+  { "op": "lose", "drawer": "Actions", "kind": "do", "says": "lose the game", "tip": "Ends the game. You can play again." },
+
+  { "op": "sum", "drawer": "Numbers", "kind": "number", "says": "[a] [sign] [b]", "in": { "a": { "type": "number", "start": 1 }, "sign": { "type": "pick", "options": [["+", "+"], ["-", "−"], ["*", "×"], ["/", "÷"]], "start": "+" }, "b": { "type": "number", "start": 1 } }, "tip": "Works out a sum." },
+  { "op": "random", "drawer": "Numbers", "kind": "number", "says": "random from [a] to [b]", "in": { "a": { "type": "number", "start": 1 }, "b": { "type": "number", "start": 10 } }, "tip": "A surprise number each time." },
+  { "op": "timer", "drawer": "Numbers", "kind": "number", "says": "seconds since the start", "tip": "How long the game has been going." },
+
+  { "op": "repeat", "drawer": "Repeat", "kind": "do", "says": "repeat [times] times", "in": { "times": { "type": "number", "start": 5 } }, "sub": ["do"], "tip": "Does what's inside that many times." },
+  { "op": "until", "drawer": "Repeat", "kind": "do", "says": "repeat until [test]", "in": { "test": { "type": "ask" } }, "sub": ["do"], "tip": "Keeps going until the check is true." },
+  { "op": "while", "drawer": "Repeat", "kind": "do", "says": "repeat while [test]", "in": { "test": { "type": "ask" } }, "sub": ["do"], "tip": "Keeps going for as long as the check is true." },
+  { "op": "foreach", "drawer": "Repeat", "kind": "do", "says": "for each [part]", "in": { "part": { "type": "part" } }, "sub": ["do"], "tip": "Does what's inside once for every one there is, one after another." },
+
+  { "op": "trick", "drawer": "My blocks", "kind": "hat", "says": "to do [trick]", "in": { "trick": { "type": "trick" } }, "sub": ["do"], "often": "whenever the child's own block is used", "tip": "What's inside happens whenever you use your block." },
+  { "op": "do", "drawer": "My blocks", "kind": "do", "says": "do [trick]", "in": { "trick": { "type": "trick" } }, "tip": "Runs the block you made." }
+]

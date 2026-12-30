@@ -1,0 +1,14 @@
+{
+  "title": "Cookie clicker", "view": "side", "sky": "#ffd6e0", "ground": "#c98b6b",
+  "parts": [
+    { "name": "Cookie", "icon": "🍪", "looks": "A giant chocolate chip cookie", "does": "squash", "places": [{ "x": -4, "y": 3, "direction": 0 }] },
+    { "name": "Oven", "icon": "🔥", "looks": "A little round oven with a glowing window", "does": "light up its window, and go dark again", "places": [{ "x": 6, "y": 0, "direction": 0 }] }
+  ],
+  "ideas": [
+    "Make the cookie squash when you tap it",
+    "Count your cookies",
+    "Make the oven cost 10 cookies",
+    "Once you have an oven, get a cookie every second",
+    "Win when you have 100 cookies"
+  ]
+}

@@ -14,7 +14,7 @@ use crate::{
 use axum::http::StatusCode;
 use club_core::{
     course::{BlockKind, Build, Course, Experience, Lesson, MemoryKind, RIGHT_NEEDED, StepState},
-    safety,
+    safety, tweak,
 };
 use rusqlite::Connection;
 use std::{collections::HashSet, future::Future, sync::Mutex, sync::PoisonError, time::Duration};
@@ -209,6 +209,7 @@ pub fn resume(app: &App) -> Api<()> {
         .tx(|c| Ok((db::kids(c)?, db::unfinished_builds(c)?)))?;
     for k in kids {
         kick(app, k.id);
+        crate::maker::kick(app, k.id);
     }
     for b in unfinished {
         builds::start(app, b);
@@ -413,6 +414,7 @@ async fn turn(app: &App, kid: i64) -> Api<()> {
         };
         db::add_turn(c, id, &event, "shown", "")?;
         db::save_course(c, id, &course)?;
+        started.extend(builds::begin_early(c, kid, id, &course)?);
         Ok(started)
     })?;
     for b in started {
@@ -610,6 +612,16 @@ fn teach_job(
             esc(&q.text)
         ));
     }
+    if let Some(v) = course.version {
+        let mine = tweak::changed_lines(&db::build_html(c, v)?, &db::tweaked_html(c, v)?);
+        if !mine.is_empty() {
+            d.push_str("<changes_the_child_made_themselves>\n");
+            for (before, now) in mine {
+                d.push_str(&format!("{} -> {}\n", esc(&before), esc(&now)));
+            }
+            d.push_str("</changes_the_child_made_themselves>\n");
+        }
+    }
     // So they can be varied.
     let asked: Vec<String> = turns
         .iter()
@@ -643,7 +655,7 @@ fn teach_job(
         .iter()
         .any(|t| t.id > seen && matches!(t.event, Event::BuildReady { .. }));
     if let (true, Some(v)) = (fresh, course.version) {
-        let html = db::build_html(c, v)?;
+        let html = db::tweaked_html(c, v)?;
         if html.len() <= MAX_CODE_SHOWN {
             d.push_str(&format!("<project_code>\n{html}\n</project_code>\n"));
         } else {

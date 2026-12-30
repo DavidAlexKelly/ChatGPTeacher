@@ -7,8 +7,15 @@ pub mod skills;
 
 use crate::db::Turn;
 use async_trait::async_trait;
-use club_core::course::{Course, Lesson};
-use std::sync::{Mutex, PoisonError};
+use club_core::{
+    course::{Course, Lesson},
+    maker::{About, Help, Kit, View},
+    tools::{Tool, Toolkit},
+};
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, PoisonError},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -33,15 +40,106 @@ pub struct TeachJob {
 
 #[derive(Debug, Clone)]
 pub struct BuildJob {
-    /// `demo`, `reward` or `change`.
+    /// `demo`, `early`, `reward` or `change`.
     pub kind: String,
     pub instructions: String,
     pub age: u8,
     pub title: String,
     /// The file to start from. Empty for a new one.
     pub html: String,
+    /// The lines in `html` the child has learned about and can change.
+    pub core: String,
+    /// `html` is this same piece, begun before the child had made their choices.
+    pub begun: bool,
+    /// Lines the child changed since it was begun, before and after.
+    pub keep: Vec<(String, String)>,
     /// What went wrong with `html`, when it's a failed try.
     pub errors: Vec<String>,
+}
+
+/// Maker: which parts would this game need?
+#[derive(Debug, Clone)]
+pub struct KitJob {
+    pub idea: String,
+    pub age: u8,
+    pub experience: String,
+}
+
+/// Maker: one part to make, or to change.
+#[derive(Debug, Clone)]
+pub struct PartJob {
+    pub idea: String,
+    pub age: u8,
+    pub view: View,
+    pub name: String,
+    pub looks: String,
+    pub does: String,
+    /// What else is in the game.
+    pub others: Vec<String>,
+    /// The part as it is now, when it's being changed.
+    pub current: String,
+    /// The new thing it should do.
+    pub change: String,
+    /// Its blocks that the child is using.
+    pub used: Vec<String>,
+    /// The last try, and what went wrong with it.
+    pub failed: String,
+    pub errors: Vec<String>,
+}
+
+/// Maker: blocks for something a child would like in their game.
+#[derive(Debug, Clone)]
+pub struct BlocksJob {
+    pub idea: String,
+    pub age: u8,
+    pub view: View,
+    pub parts: Vec<(String, Option<About>)>,
+    /// The id of each block they have, and what it says.
+    pub have: Vec<(String, String)>,
+    /// What those blocks keep track of.
+    pub memory: Vec<String>,
+    /// What the child has joined up so far, in words.
+    pub game: String,
+    pub wanted: Wanted,
+    /// The last try, and what went wrong with it, by block.
+    pub failed: Option<(Toolkit, BTreeMap<String, String>)>,
+}
+#[derive(Debug, Clone)]
+pub enum Wanted {
+    /// The first few, for a new game.
+    Start,
+    Feature(String),
+    /// A block of theirs, and how it went wrong.
+    Mend(Tool, String),
+}
+impl Wanted {
+    pub fn in_words(&self) -> String {
+        match self {
+            Wanted::Start => "the first few blocks for a new game".into(),
+            Wanted::Feature(t) => format!("the child described this: {}", esc(t)),
+            Wanted::Mend(t, _) => format!("mending the block {:?}", t.says),
+        }
+    }
+}
+
+/// Maker: the child wrote to the helper.
+#[derive(Debug, Clone)]
+pub struct HelpJob {
+    pub idea: String,
+    pub age: u8,
+    pub experience: String,
+    /// Each part, and what its own blocks say.
+    pub parts: Vec<(String, Vec<String>)>,
+    /// What the blocks made for them say.
+    pub blocks: Vec<String>,
+    /// The child's blocks, in words.
+    pub game: String,
+    /// What happened when they last played it.
+    pub seen: String,
+    /// The conversation so far, oldest first. True for the child.
+    pub talk: Vec<(bool, String)>,
+    /// How many times they've asked since they last changed anything.
+    pub asked: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -107,6 +205,16 @@ pub trait Model: Send + Sync {
         m: &Meter,
     ) -> AiResult<String>;
     async fn check_build(&self, job: &BuildJob, html: &str, m: &Meter) -> AiResult<Verdict>;
+
+    // Maker. `rejected` says what was wrong with the last answer.
+    async fn kit(&self, job: &KitJob, rejected: Option<&str>, m: &Meter) -> AiResult<Kit>;
+    /// The part maker's raw text.
+    async fn part(&self, job: &PartJob, m: &Meter) -> AiResult<String>;
+    async fn blocks(&self, job: &BlocksJob, rejected: Option<&str>, m: &Meter)
+    -> AiResult<Toolkit>;
+    async fn help(&self, job: &HelpJob, rejected: Option<&str>, m: &Meter) -> AiResult<Help>;
+    /// Checks anything made for Maker before a child sees it.
+    async fn check_maker(&self, what: &str, age: u8, made: &str, m: &Meter) -> AiResult<Verdict>;
 }
 
 /// Keeps a kid's text from closing the tags it is wrapped in.

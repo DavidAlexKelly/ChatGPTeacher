@@ -1,0 +1,45 @@
+<about>
+{
+  "summary": "A slime that wobbles when it moves.",
+  "size": { "wide": 1.4, "long": 1, "tall": 1 },
+  "colours": { "slime": "#7bd23c", "eyes": "#ffffff" },
+  "solid": false, "falls": true, "ground": false, "turns": "flip",
+  "blocks": [
+    { "id": "squash", "says": "squash", "kind": "do", "held": false, "inputs": [], "tip": "Goes flat for a moment." }
+  ]
+}
+</about>
+<code>
+export default {
+  draw(pen, me, { colours }) {
+    const flat = Math.min(1, (me.data.flat ?? 0) * 2)
+    const wobble = Math.sin((me.data.slid ?? 0) * 8) * 3
+    const high = (44 + wobble) * (1 - flat * 0.7)
+    const wide = 32 + flat * 12
+    pen.fillStyle = colours.slime
+    pen.beginPath()
+    pen.moveTo(-wide, 0)
+    pen.bezierCurveTo(-wide, -high * 1.3, wide, -high * 1.3, wide, 0)
+    pen.fill()
+    for (const x of [2, 18]) {
+      pen.fillStyle = colours.eyes
+      pen.beginPath()
+      pen.ellipse(x, -high * 0.6, 7, 7 * (1 - flat * 0.7), 0, 0, 7)
+      pen.fill()
+      pen.fillStyle = '#22223b'
+      pen.beginPath()
+      pen.arc(x + 2, -high * 0.6, 3, 0, 7)
+      pen.fill()
+    }
+  },
+  animate(me, seconds) {
+    // It wobbles when it moves.
+    me.data.slid = (me.data.slid ?? 0) + Math.abs(me.x - (me.data.at ?? me.x))
+    me.data.at = me.x
+    me.data.flat = Math.max(0, (me.data.flat ?? 0) - seconds)
+  },
+  blocks: {
+    squash(me) { me.data.flat = 1; me.sound('pop') },
+  },
+}
+</code>

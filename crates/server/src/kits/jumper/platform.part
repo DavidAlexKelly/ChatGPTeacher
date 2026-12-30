@@ -1,0 +1,27 @@
+<about>
+{
+  "summary": "A grassy block. It's solid, so things can stand on it.",
+  "size": { "wide": 4, "long": 1, "tall": 0.8 },
+  "colours": { "grass": "#43aa3f", "earth": "#8d5a3b" },
+  "solid": true, "falls": false, "ground": false, "turns": "never",
+  "blocks": []
+}
+</about>
+<code>
+export default {
+  draw(pen, me, { colours }) {
+    pen.fillStyle = colours.earth
+    pen.beginPath()
+    pen.roundRect(-100, -40, 200, 40, 10)
+    pen.fill()
+    pen.fillStyle = '#0002'
+    for (const [x, y] of [[-70, -14], [-20, -10], [35, -16], [75, -9]]) pen.fillRect(x, y, 14, 5)
+    pen.fillStyle = colours.grass
+    pen.beginPath()
+    pen.roundRect(-100, -40, 200, 14, 7)
+    for (let x = -92; x < 96; x += 16) pen.ellipse(x, -27, 8, 6, 0, 0, 7)
+    pen.fill()
+  },
+  blocks: {},
+}
+</code>

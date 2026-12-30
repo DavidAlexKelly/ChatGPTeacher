@@ -1,0 +1,57 @@
+export type View = '3d' | 'side' | 'top'
+export interface Block { id: string; op: string; with?: Record<string, Value>; sub?: Record<string, Block[]> }
+export type Value = string | number | boolean | Block
+export interface Stack { x: number; y: number; blocks: Block[] }
+export interface Place { id: string; part: string; x: number; y: number; direction: number }
+export interface Named { id: string; name: string }
+export interface Look { colours?: Record<string, string>; size?: number }
+export interface Setting { start?: number; show?: boolean }
+/** The game as the child has put it together. The same as `Play` in crates/core/src/maker.rs. */
+export interface Play {
+  places: Place[]
+  /** Parts that have been put in the game once, so they aren't again. */
+  placed: string[]
+  board: Stack[]
+  tricks: Named[]; looks: Record<string, Look>; memory: Record<string, Setting>; done: number[]
+}
+/** A gap in a block the AI made. */
+export interface Slot { name: string; takes: 'thing' | 'number' | 'choice'; start: string; options: string[] }
+/** What a block keeps track of. `of` is one of its slots, or `game`. */
+export interface Memo { of: string; name: string; label: string; start: number }
+export interface Draft { id: string; says: string; kind: 'do' | 'ask' | 'number'; again: boolean; slots: Slot[]; tip: string; code: string; remembers: Memo[] }
+/** A block in the child's collection. On the board it's called `op`. */
+export interface Tool extends Omit<Draft, 'id'> { id: number; op: string; ask: number; status: 'ready' | 'broken' }
+/** Something they described, and what came of it. */
+export interface Feature {
+  id: number; who: 'start' | 'child' | 'helper' | 'mend'; text: string; status: 'waiting' | 'testing' | 'done' | 'stuck' | 'flagged'
+  tries: number; say: string; already: string[]; draft?: Draft[]
+}
+/** Words from before there were blocks for things to do, and what they became. */
+export interface Note { text: string; check: boolean; clear: string; code: string; remembers: (Memo & { show?: boolean })[] }
+/** Something the game keeps track of, such as `p3.health`. `used` when a block on the board does. */
+export interface Memory { key: string; part: string; of: string; name: string; label: string; start: number; show: boolean; used: boolean }
+export interface Input { name: string; start: number | string; min?: number; max?: number; options?: string[] }
+export interface PartBlock { id: string; says: string; kind: 'do' | 'ask' | 'number'; held: boolean; inputs?: Input[]; tip: string }
+export interface About {
+  summary: string; size: { wide: number; long: number; tall: number }; colours: Record<string, string>
+  solid: boolean; falls: boolean; ground: boolean; turns: 'spin' | 'flip' | 'never'; blocks: PartBlock[]
+}
+export type PartStatus = 'writing' | 'checking' | 'ready' | 'failed'
+export interface Part {
+  id: number; key: string; name: string; icon: string; looks: string; places: Omit<Place, 'id' | 'part'>[]
+  status: PartStatus; tries: number; version: number
+  /** It works already, and is getting something new. */
+  changing: boolean; about: About | null
+}
+export interface Kit { title: string; view: View; sky: string; ground: string; parts: { name: string; icon: string; looks: string }[]; ideas: string[] }
+export interface Make {
+  id: number; title: string; idea: string; stage: 'thinking' | 'stuck' | 'choosing' | 'making'; kit: Kit | null; rev: number
+  parts: Part[]; to_check: { id: number; tries: number }[]; saves: { id: number; created: number }[]
+  thinking: boolean
+  tools: Tool[]; asks: Feature[]; notes: Note[]
+  talk: { id: number; who: 'child' | 'helper' | 'app'; text: string; example: string[]; made: string }[]
+}
+/** A part with its code, ready for the engine. */
+export interface Coded { key: string; name: string; about: About; code: string }
+/** What happened while they played, for the helper. */
+export interface Seen { judged: Record<string, { yes: number; no: number }>; vars: Record<string, unknown>; trouble: string[] }
