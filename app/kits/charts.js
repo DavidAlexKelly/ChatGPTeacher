@@ -30,9 +30,9 @@ export function chart(options) {
   return me
 }
 chart.spec = SPEC
-/** Sliders for an experiment: sliders({ speed: { from: 0, to: 10, value: 5, label: 'Speed' } }, onChange). Read values.speed at any time. */
-export function sliders(list, onChange, to = document.body) {
-  const box = el('div', { style: 'display:grid;gap:8px;padding:12px;font:600 16px system-ui,sans-serif;position:relative;z-index:5', to }), values = {}, set = {}
+/** Sliders for an experiment, along the top unless you say where they go: sliders({ speed: { from: 0, to: 10, value: 5, label: 'Speed' } }, onChange). Read values.speed at any time. */
+export function sliders(list, onChange, to) {
+  const box = el('div', { style: 'display:grid;gap:8px;padding:12px;font:600 16px system-ui,sans-serif;z-index:5;' + (to ? 'position:relative' : 'position:fixed;top:0;left:0;right:0;background:#ffffffd9;color:#1b2a2f'), to: to ?? document.body }), values = {}, set = {}
   for (const [k, s] of Object.entries(list)) { values[k] = num(s.value, num(s.from)); const id = `s-${k}`, show = el('output', { text: String(values[k]), style: 'min-width:3em;text-align:right' }), input = el('input', { type: 'range', id, min: num(s.from), max: num(s.to, 100), step: num(s.step, (num(s.to, 100) - num(s.from)) / 100), value: values[k], style: 'flex:1;min-height:36px;touch-action:none' }); input.value = String(values[k]); set[k] = (v) => { values[k] = clamp(num(v), num(s.from), num(s.to, 100)); input.value = String(values[k]); show.textContent = String(+values[k].toFixed(3)); onChange?.(k, values[k], values) }; input.addEventListener('input', () => set[k](input.value)); el('div', { style: 'display:flex;gap:10px;align-items:center', to: box }, el('label', { for: id, text: s.label ?? k, style: 'min-width:6em' }), input, show) }
   return { values, set, box }
 }

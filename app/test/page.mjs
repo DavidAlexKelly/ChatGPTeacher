@@ -25,6 +25,6 @@ export const key = (code, down = true) => { const e = new Event(down ? 'keydown'
 Object.assign(globalThis, {
   window: page, innerWidth: 800, innerHeight: 600, devicePixelRatio: 1, matchMedia: () => ({ matches: false }),
   addEventListener: page.addEventListener.bind(page), removeEventListener: page.removeEventListener.bind(page),
-  document: { createElement: (t) => new Element(t), body: new Element('body'), documentElement: new Element('html'), hidden: false },
+  document: { createElement: (t) => new Element(t), body: new Element('body'), documentElement: new Element('html'), hidden: false, addEventListener() {}, removeEventListener() {} },
   requestAnimationFrame: (f) => setTimeout(() => f(performance.now()), 4), cancelAnimationFrame: clearTimeout,
 })

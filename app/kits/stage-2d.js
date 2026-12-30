@@ -60,8 +60,8 @@ export function stage2d(options) {
     /** x, y is the middle. */
     box(thing, color, { round = 0, ...how } = {}) { const [w, h] = [Math.max(0, num(thing.w, 1)), Math.max(0, num(me.view === 'side' ? thing.h : thing.d ?? thing.h, 1))]; me.at(thing, (p) => { p.fillStyle = color; p.beginPath(); p.roundRect ? p.roundRect(-w / 2, -h / 2, w, h, Math.max(0, round)) : p.rect(-w / 2, -h / 2, w, h); p.fill() }, how) },
     circle(thing, r, color, line) { me.at(thing, (p) => { p.beginPath(); p.arc(0, 0, Math.max(0, num(r)), 0, 7); p.fillStyle = color; p.fill(); if (line) { p.strokeStyle = line; p.lineWidth = 0.08; p.stroke() } }) },
-    /** Emoji or words, `tall` metres high, standing on the thing's feet unless middle. */
-    text(words, thing, tall = 1, { color = '#fff', middle = false, line, font = 'system-ui,sans-serif', ...how } = {}) {
+    /** Emoji or words, `tall` metres high, standing on the thing's feet, or around its middle when seen from above. */
+    text(words, thing, tall = 1, { color = '#fff', middle = me.view === 'top', line, font = 'system-ui,sans-serif', ...how } = {}) {
       me.at(thing, (p) => { const k = num(tall, 1, 0.01) / 100; p.scale(k, k); p.font = `700 100px ${font}`; p.textAlign = 'center'; p.textBaseline = 'middle'; const y = middle ? 0 : -50; if (line) { p.strokeStyle = line; p.lineWidth = 14; p.lineJoin = 'round'; p.strokeText(words, 0, y) } p.fillStyle = color; p.fillText(words, 0, y) }, how)
     },
     /** A line through a list of places. */

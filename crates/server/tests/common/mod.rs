@@ -47,6 +47,9 @@ pub struct Mood {
     pub jobs: Vec<TeachJob>,
     pub rejections: Vec<String>,
     pub builds: Vec<BuildJob>,
+    /// Ready-made systems to choose, and what they were chosen for. None fails.
+    pub picks: Option<Vec<String>>,
+    pub picked_for: Vec<BuildJob>,
     /// The same for Maker: answers to send, and what was asked.
     pub kits: Vec<Kit>,
     pub replies: Vec<Help>,
@@ -126,6 +129,14 @@ impl Model for Fake {
             return down();
         }
         Ok(s.concern.then(|| "sounds unsafe".into()))
+    }
+    async fn pick_kits(&self, job: &BuildJob, _: &Meter) -> AiResult<Vec<String>> {
+        let mut s = self.0.lock().unwrap();
+        s.picked_for.push(job.clone());
+        match s.picks.clone() {
+            Some(p) => Ok(p),
+            None => down(),
+        }
     }
     async fn build(
         &self,

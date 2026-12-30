@@ -19,7 +19,7 @@ export const arc = (p, c, x, y, r, a, b, wide = 0.07) => { p.strokeStyle = c; p.
 export function designer(options) {
   const me = configure('designer', SPEC, options)
   const r = random(me.seed ?? undefined), names = Object.keys(me.slots), opts = (s) => { const k = me.slots[s]; if (!k) throw new Error(`There's no slot "${s}". There are: ${names.join(', ')}`); return Object.keys(k.options) }
-  const past = history(Object.fromEntries(names.map((s) => [s, { pick: me.slots[s].start ?? opts(s)[0], color: me.slots[s].color ?? '#888888' }])))
+  const past = history(Object.fromEntries(names.map((s) => [s, { pick: me.slots[s].start ?? opts(s)[0], color: me.slots[s].color ?? me.slots[s].colors?.[0] ?? '#888888' }])))
   const bad = (look) => me.rules.find((q) => Object.entries(q.if).every(([s, v]) => look[s]?.pick === v) && Object.entries(q.not ?? {}).some(([s, v]) => [v].flat().includes(look[s]?.pick))), cost = (look) => names.reduce((t, s) => t + num(me.slots[s].costs?.[look[s].pick]), 0)
   const put = (look) => { if (bad(look) || cost(look) > me.budget) { me.onRefuse?.(bad(look) ? 'rule' : 'budget'); return false } past.set(look); me.onChange?.(look); return true }
   extend(me, {

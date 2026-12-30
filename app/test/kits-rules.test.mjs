@@ -180,3 +180,37 @@ test('quizzes, words, rhythm and getting better', async () => {
   const r = rhythm({ song: [{ beat: 0, lane: 0 }, { beat: 1, lane: 1 }], tempo: 60 }); while (r.time < 0) r.update(1 / 60); assert.equal(r.tap(0), 'perfect'); assert.equal(r.tap(0), null); go(r, 4); assert.equal(r.hits.miss, 1); assert(r.over)
   const p = progress({ badges: { high: { need: { level: 2 } } }, unlocks: { cave: { badge: 'high' } } }); assert(!p.isOpen('cave')); p.gain(100); assert.equal(p.level, 2); assert(p.isOpen('cave')); const again = progress({ badges: p.badges }); again.load(p.save()); assert.equal(again.level, 2); assert(again.got.has('high'))
 })
+test('first person: running, crouching, swimming, climbing, and nothing unless it’s asked for', async () => {
+  const THREE = await import('three'), { key } = await import('./page.mjs'), { firstPerson } = await kit('first-person')
+  const world = new THREE.Group(), box = (w, h, d, x, y, z) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d)); m.position.set(x, y, z); world.add(m) }
+  box(60, 1, 60, 0, -0.5, 0); box(4, 1, 4, 0, 1.7, -8); box(4, 3, 1, 20, 1.5, -3)
+  const make = (o) => firstPerson({ camera: new THREE.PerspectiveCamera(), canvas: document.createElement('canvas'), world, start: [0, 0.1, 0], ...o })
+  const far = (o, keys, seconds = 1) => { const p = make(o); go(p, 0.2); keys.forEach((k) => key(k)); go(p, seconds); keys.forEach((k) => key(k, false)); p.dispose(); return p }
+  const walk = far({}, ['KeyW']).position.z; near(far({}, ['KeyW', 'ShiftLeft']).position.z, walk, 0.01); assert(far({ run: 2 }, ['KeyS', 'ShiftLeft']).position.z > -walk * 1.7)
+  const under = far({ crouch: 0.5 }, ['KeyW', 'KeyC'], 3); assert(under.position.z < -7 && under.crouching, `under the shelf ${under.position.z}`); assert(far({}, ['KeyW'], 3).position.z > -6, 'too tall otherwise')
+  go(under, 1); assert(under.crouching, 'can’t stand up under it')
+  let landed = 0; const twice = make({ jumps: 2, onLand: () => landed++ }); go(twice, 0.2); key('Space'); go(twice, 0.3); key('Space', false); go(twice, 0.05); key('Space'); go(twice, 0.3); assert(twice.position.y > 2); key('Space', false); go(twice, 2); assert.equal(landed, 1); twice.dispose()
+  const swim = far({ start: [0, 1, 0], water: [{ x: 0, z: 0, w: 20, d: 20, y: 5 }] }, ['KeyW']); assert(swim.swimming); const up = far({ start: [20, 0.1, 0], ladders: [{ x: 20, z: -2.2, h: 4 }] }, ['KeyW'], 2.2); assert(up.position.y > 2.5, `climbed to ${up.position.y}`)
+})
+test('the game can decide when to jump, a camera stays in front of walls', async () => {
+  const THREE = await import('three'), { firstPerson } = await kit('first-person'), { follow } = await kit('camera'), { key } = await import('./page.mjs')
+  const world = new THREE.Group(), floor = new THREE.Mesh(new THREE.BoxGeometry(20, 1, 20)); floor.position.y = -0.5; world.add(floor)
+  const p = firstPerson({ camera: new THREE.PerspectiveCamera(), canvas: document.createElement('canvas'), world, start: [0, 0.1, 0], jumpAlone: false })
+  go(p, 0.3); key('Space'); go(p, 0.2); key('Space', false); assert(p.position.y < 0.1); assert(p.leap()); assert(!p.leap()); go(p, 0.2); assert(p.position.y > 0.5); p.dispose()
+  const camera = new THREE.PerspectiveCamera(), c = follow({ camera, target: { x: 0, y: 0, z: 0, heading: 0 }, distance: 8, walls: [{ x: 0, z: 4, w: 10, d: 1, h: 5 }] }); c.update(1 / 60)
+  assert(camera.position.z > 0.5 && camera.position.z < 3.5, `${camera.position.z}`)
+  c.walls = [{ x: 0, z: 4, w: 10, d: 1, h: 0.5 }]; c.cut(); c.update(1 / 60); near(camera.position.z, 8, 0.2)
+})
+test('a board game is over before anyone hears about the winning move, and wins once', async () => {
+  const { board } = await kit('board'); let wins = 0, overs = 0
+  const t = board({ onMove: () => { if (t.over === null) return; overs++ }, onWin: () => wins++ })
+  for (const [x, y] of [[0, 0], [0, 1], [1, 0], [1, 1], [2, 0]]) t.play(x, y)
+  assert.equal(t.over, 0); assert.equal(wins, 1); assert.equal(overs, 1); assert.equal(t.play(2, 2), false)
+})
+test('paint fired along the ground from above still hits, and your own blocks join the usual ones', async () => {
+  const { projectiles } = await kit('projectiles'), { voxels } = await kit('voxels'); let hits = 0
+  const shots = projectiles({ preset: 'paint', onHit: () => hits++ }), slime = { x: 0, y: 0, z: -4, r: 0.7 }
+  shots.fire({ x: 0, y: 0, z: 5, heading: 0 }, { at: slime }); for (let i = 0; i < 60; i++) shots.update(1 / 60, [slime]); assert.equal(hits, 1)
+  const falls = projectiles({ preset: 'paint', life: 9 }); falls.fire({ x: 0, y: 1, z: 0, heading: 0 }); for (let i = 0; i < 60; i++) falls.update(1 / 60, []); assert.equal(falls.all.length, 0)
+  const world = voxels({ size: 8, blocks: { candy: '#ff70a6' } }); assert(world.ground(3, 3) > 0); world.set(1, 20, 1, 'candy'); assert.equal(world.get(1, 20, 1), 'candy')
+})

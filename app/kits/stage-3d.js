@@ -95,19 +95,20 @@ export function stage3d(options) {
       renderer.setPixelRatio(Math.min(devicePixelRatio, num(me.sharp, 2, 0.5, 3))); renderer.setSize(innerWidth, innerHeight, false)
       camera.aspect = innerWidth / Math.max(1, innerHeight); camera.updateProjectionMatrix(); me.onResize?.(innerWidth, innerHeight)
     },
-    /** Draws one frame. `run` does it for you. */
-    draw(dt = 0) {
-      dome.position.copy(camera.position); dome.scale.setScalar(camera.far * 0.9)
-      sun.target.position.set(camera.position.x, 0, camera.position.z - 6); sun.position.copy(sun.target.position).add(new THREE.Vector3(24, 50, 18))
+    /** Moves the sky, sun and weather to a camera. `draw` does it for you. */
+    ready(dt = 0, by = camera) {
+      dome.position.copy(by.position); dome.scale.setScalar(by.far * 0.9)
+      sun.target.position.set(by.position.x, 0, by.position.z - 6); sun.position.copy(sun.target.position).add(new THREE.Vector3(24, 50, 18))
       if (falling) {
         const p = falling.geometry.attributes.position; const { fall, sway } = falling.userData
         for (let i = 0; i < p.count; i++) { let y = p.getY(i) - fall * dt; if (y < -18) y += 36; if (y > 18) y -= 36; p.setY(i, y); if (sway) p.setX(i, p.getX(i) + Math.sin(y + i) * sway * dt * 0.5) }
-        p.needsUpdate = true; falling.position.copy(camera.position)
+        p.needsUpdate = true; falling.position.copy(by.position)
       }
-      renderer.render(scene, camera)
     },
+    /** Draws one frame. `run` does it for you. */
+    draw(dt = 0) { me.ready(dt); renderer.render(scene, camera) },
     /** Runs `update(dt)` and draws, for every frame. Gives back the loop, which has pause and timers. */
-    run: (update, options) => loop(update, { ...options, draw: me.draw }),
+    run: (update, options) => loop(update, { ...options, draw: (dt) => me.draw(dt) }),
     /** Which of these is under a point on the screen? */
     pick(x, y, things) {
       const r = renderer.domElement.getBoundingClientRect(); const ray = new THREE.Raycaster(); camera.updateMatrixWorld()
@@ -121,7 +122,7 @@ export function stage3d(options) {
     /** Where a place in the world is on the screen, for a label. Null when it's behind you. */
     onScreen(at) { const v = new THREE.Vector3(at.x, at.y ?? 0, at.z).project(camera); return v.z > 1 ? null : { x: (v.x + 1) / 2 * innerWidth, y: (1 - v.y) / 2 * innerHeight } },
     /** Puts a mesh where a kit's thing is, facing the same way. */
-    follow(mesh, thing, up = 0) { mesh.position.set(num(thing.x), num(thing.y) + up, num(thing.z)); mesh.rotation.set(num(thing.pitch), num(thing.heading), num(thing.roll), 'YXZ') },
+    follow(mesh, thing, up = 0) { mesh.position.set(num(thing.x), num(thing.y) + up, num(thing.z)); mesh.rotation.set(num(thing.pitch), num(thing.heading), typeof thing.roll === 'number' ? num(thing.roll) : 0, 'YXZ') },
   })
   me.look({}); me.setWeather(me.weather)
   addEventListener('resize', me.resize); me.resize()

@@ -1,12 +1,12 @@
 // Watching a game: following, circling, from above, along a path, shaking, split screen.
-import { ahead, angleGap, clamp, configure, ease, extend, lerp, num } from 'kits/core'
+import { ahead, angleGap, clamp, clear, configure, ease, extend, lerp, num } from 'kits/core'
 const SPEC = {
   settings: {
     /** A Three.js camera, or a stage from kits/stage-2d. */
     camera: null, stage: null, target: null,
     style: 'behind', distance: 7, height: 3, lookUp: 1, lookAhead: 2, smooth: 6, angle: 0, pitch: 0.4, spin: 0, spot: { x: 0, y: 8, z: 14 }, path: [], along: 0, zoom: 1,
     /** 2D: how far the target can move before the picture does, and the edges of the world. */
-    slack: 0, limits: null, shakeFade: 5, walls: null,
+    slack: 0, limits: null, shakeFade: 5, /** 3D: { x, z, w, d, h } not to look through. It comes in closer instead. */ walls: null,
   },
   presets: {
     chase: {}, close: { distance: 4, height: 1.8 }, shoulder: { style: 'orbit', distance: 3.5, height: 1.6, pitch: 0.15 }, orbit: { style: 'orbit', distance: 8 },
@@ -70,6 +70,15 @@ export function follow(options) {
       me.angle += num(me.spin) * dt
       if (me.style === 'orbit' && me.lockOn) me.angle += angleGap(me.angle, Math.atan2(num(t.x) - me.lockOn.x, num(t.z) - me.lockOn.z)) * k
       const w = me.parts.want(me, t)
+      if (me.walls?.length && ['behind', 'orbit', 'slant', 'side'].includes(me.style)) {
+        const from = { x: num(t.x), y: num(t.y) + num(me.lookUp), z: num(t.z) }
+        // Try the whole way out, then closer and closer.
+        for (let part = 1; part > 0.1; part -= 0.1) {
+          const at = { x: lerp(from.x, w.x, part), y: lerp(from.y, w.y, part), z: lerp(from.z, w.z, part) }
+          if (part > 0.2 && !clear(from, at, me.walls.filter((q) => q.h === undefined || q.h > Math.min(from.y, at.y)))) continue
+          Object.assign(w, part < 1 ? { x: lerp(from.x, w.x, part - 0.05), y: at.y, z: lerp(from.z, w.z, part - 0.05) } : at); break
+        }
+      }
       if (me.style === 'above') c.up.set(0, 0, -1); else c.up.set(0, 1, 0)
       c.position.x += (w.x - c.position.x) * k; c.position.y += (w.y - c.position.y) * k; c.position.z += (w.z - c.position.z) * k
       for (const a of ['x', 'y', 'z']) seen[a] += (w.look[a] - seen[a]) * k
@@ -80,13 +89,13 @@ export function follow(options) {
   return me
 }
 follow.spec = SPEC
-/** Draws a stage from kits/stage-3d once for each camera, side by side. Use it in place of stage.draw. */
-export function split(stage, cameras, upDown = innerHeight > innerWidth) {
+/** Draws a stage from kits/stage-3d once for each camera, side by side: stage.draw = (dt) => split(stage, [a, b], { dt }). */
+export function split(stage, cameras, { dt = 0, upDown = innerHeight > innerWidth } = {}) {
   const { renderer: r, scene } = stage, n = cameras.length || 1
   r.setScissorTest(true)
   cameras.forEach((c, i) => {
     const [x, y, w, h] = upDown ? [0, innerHeight * (1 - (i + 1) / n), innerWidth, innerHeight / n] : [innerWidth * i / n, 0, innerWidth / n, innerHeight]
-    r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); c.aspect = w / h; c.updateProjectionMatrix(); r.render(scene, c)
+    r.setViewport(x, y, w, h); r.setScissor(x, y, w, h); c.aspect = w / h; c.updateProjectionMatrix(); stage.ready?.(i ? 0 : dt, c); r.render(scene, c)
   })
   r.setScissorTest(false); r.setViewport(0, 0, innerWidth, innerHeight)
 }

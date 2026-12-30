@@ -226,6 +226,7 @@ async fn draft(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -
         .unwrap_or_default();
     let skip = code.chars().count().saturating_sub(3000);
     let tail: String = code.chars().skip(skip).collect();
+    let tail = crate::library::hide(&tail);
     Ok(Json(json!({"code": tail, "length": code.len()})))
 }
 

@@ -4,7 +4,7 @@ import { random } from 'kits/random'
 const SUITS = ['♠', '♥', '♦', '♣'], RANKS = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']
 const SPEC = {
   settings: { /** 'standard', 'colors' (0 to 9 in four colours, with specials), 'pairs', or your own list of cards. */ deck: 'standard', copies: 1, players: ['You', 'Computer'], deal: 7, seed: null, faceUp: false, faces: ['🐶', '🐱', '🦊', '🐸', '🐼', '🦁', '🐵', '🐙'] },
-  presets: { empty: { hand: 0 }, matching: { deck: 'colors', deal: 7 }, pairs: { deck: 'pairs', deal: 0 }, twentyOne: { hand: 2 }, higherLower: { hand: 0 }, war: { hand: 26 }, trading: { deck: [], deal: 5 } },
+  presets: { empty: { deal: 0 }, matching: { deck: 'colors', deal: 7 }, pairs: { deck: 'pairs', deal: 0 }, twentyOne: { deal: 2 }, higherLower: { deal: 0 }, war: { deal: 26 }, trading: { deck: [], deal: 5 } },
   hooks: ['onDraw', 'onPlay', 'onEmpty', 'onWin', 'onShuffle'],
   parts: {
     /** May this card go on that one? */

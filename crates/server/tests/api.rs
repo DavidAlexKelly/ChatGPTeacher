@@ -873,3 +873,63 @@ fn a_changed_library_gets_a_new_address() {
     assert_ne!(club_server::run::page(Some(&dir)), old);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test]
+async fn the_builder_gets_guides_for_what_it_needs_and_nobody_else_hears_of_it() {
+    let (c, f) = club().await;
+    let file = |kit: &str, gap: &str| {
+        format!(
+            "<summary>A boat</summary>{gap}<app><!doctype html><html><script type=\"module\">\nimport {{ go }} from 'kits/{kit}'\nlet a = 1\n</script></html></app>"
+        )
+    };
+    {
+        let mut m = f.0.lock().unwrap();
+        m.picks = Some(vec!["vehicle".into(), "made-up".into()]);
+        m.files = vec![
+            file("hoverboat", ""),
+            file(
+                "vehicle",
+                "<wrote_myself>Whirlpool physics, for Rosa7!</wrote_myself>",
+            ),
+        ];
+    }
+    c.start().await;
+    let id = early_build(&c).await;
+    let (first, again) = f.get(|m| (m.builds[0].clone(), m.builds[1].clone()));
+    assert_eq!(first.kits, ["vehicle"], "only ones that exist");
+    // A made-up one is turned down with the real names, without choosing again.
+    assert!(again.errors[0].contains("hoverboat") && again.errors[0].contains("vehicle"));
+    assert_eq!(again.kits, ["vehicle"]);
+    assert_eq!(f.get(|m| m.picked_for.len()), 1);
+    // Whoever runs the server can see what was used and what was missing.
+    let report = c.app.db.tx(|t| club_server::library::report(t)).unwrap();
+    assert!(report.contains("1  vehicle"), "{report}");
+    assert!(report.contains("1  whirlpool physics for rosa"), "{report}");
+    c.app
+        .db
+        .tx(|t| {
+            let name: String =
+                t.query_row("SELECT nickname FROM kids LIMIT 1", [], |r| r.get(0))?;
+            club_server::library::note(t, &[], &format!("a spaceship for {name}"))?;
+            assert!(!club_server::library::report(t)?.contains("spaceship"));
+            Ok(())
+        })
+        .unwrap();
+    // Nothing a child or mentor can open says any of it.
+    c.k(&format!("/checked/{id}"), json!({"errors": []})).await;
+    for seen in [c.state().await, c.seen_by_mentor().await] {
+        let seen = seen.to_string();
+        assert!(!seen.contains("whirlpool") && !seen.contains("vehicle"));
+    }
+}
+
+#[tokio::test]
+async fn a_build_goes_ahead_when_choosing_guides_fails() {
+    let (c, f) = club().await;
+    c.start().await;
+    early_build(&c).await;
+    assert_eq!(
+        f.get(|m| (m.picked_for.len(), m.builds[0].kits.len())),
+        (1, 0)
+    );
+}

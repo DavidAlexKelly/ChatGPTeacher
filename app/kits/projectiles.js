@@ -26,6 +26,8 @@ export function projectiles(options) {
       for (let i = 0; i < n; i++) {
         const a = base + (n > 1 ? (i / (whole ? n : n - 1) - (whole ? 0 : 0.5)) * num(me.spread) : (Math.random() - 0.5) * num(me.spread)), f = side ? { x: Math.cos(a), y: Math.sin(a), z: 0 } : { x: ahead(a).x * Math.cos(up), y: Math.sin(up), z: ahead(a).z * Math.cos(up) }, v = num(me.speed, 20)
         const p = { x: num(from.x), y: num(from.y), z: num(from.z), vx: f.x * v, vy: f.y * v, vz: f.z * v, heading: side ? 0 : a, angle: a, age: 0, left: num(me.bounces), hits: new Set(), from, target, team: from.team ?? me.team, size: num(me.size), harm: num(me.harm, 1), ...own }
+        // Fired from the floor and along it, as in a game seen from above, it stays there.
+        p.flat = !side && me.floor !== null && p.y < num(me.floor) + p.size && Math.abs(p.vy) < 0.01
         if (me.style === 'ray') p.way = f
         me.all.push(p); out.push(p)
       }
@@ -43,13 +45,13 @@ export function projectiles(options) {
         if (me.style === 'ray') { if (!p.done) { p.done = true; let far = 60; for (let d = 0; d < 60; d += 0.15) { const q = { ...p, x: p.x + p.way.x * d, y: p.y + p.way.y * d, z: p.z + p.way.z * d }; if (me.walls.length && !side && !clear(p, q, me.walls)) { far = d; break } const t = live.find((o) => o !== p.from && !p.hits.has(o) && !(o.team && o.team === p.team) && hits(q, o)); if (t) { p.hits.add(t); me.onHit?.(t, p, 1); if (p.hits.size > num(me.pierce)) { far = d; break } } } p.end = { x: p.x + p.way.x * far, y: p.y + p.way.y * far, z: p.z + p.way.z * far } } if (p.age > num(me.life, 0.12)) p.gone = true; continue }
         const n = clamp(Math.ceil(Math.hypot(p.vx, p.vy, p.vz) * dt / Math.max(0.1, p.size)), 1, 40), h = dt / n
         for (let i = 0; i < n && !p.gone; i++) {
-          p.vy -= num(me.gravity) * h
+          if (!p.flat) p.vy -= num(me.gravity) * h
           if (me.style === 'boomerang' && p.age > num(me.life) / 2) { const [dx, dy, dz] = [num(p.from.x) - p.x, num(p.from.y) - p.y, num(p.from.z) - p.z], f = Math.hypot(dx, dy, dz) || 1, v = num(me.speed); p.vx += (dx / f * v - p.vx) * h * 6; p.vy += (dy / f * v - p.vy) * h * 6; p.vz += (dz / f * v - p.vz) * h * 6; if (f < 0.8) p.gone = true }
           if (me.turn > 0) { const t = p.target ?? live.filter((o) => o !== p.from && !p.hits.has(o) && !(o.team && o.team === p.team)).sort((q, r) => Math.hypot(q.x - p.x, num(q[b]) - p[b]) - Math.hypot(r.x - p.x, num(r[b]) - p[b]))[0]; if (t && !t.off) { const now = Math.atan2(p[`v${b}`], p.vx), want = Math.atan2(num(t[b]) - p[b], t.x - p.x), a = now + clamp(angleGap(now, want), -num(me.turn) * h, num(me.turn) * h), v = Math.hypot(p.vx, p[`v${b}`]); p.vx = Math.cos(a) * v; p[`v${b}`] = Math.sin(a) * v; if (!side) p.vy = (num(t.y) - p.y) * 2 } }
           if (me.wobble) p[`v${b}`] += Math.sin(p.age * 9 + burst) * num(me.wobble) * h * 8
           me.parts.steer(p, h, me); p.x += p.vx * h; p.y += p.vy * h; p.z += p.vz * h
           if (side) p.angle = Math.atan2(p.vy, p.vx); else p.heading = Math.atan2(-p.vx, -p.vz)
-          const land = me.floor !== null && p.y < num(me.floor) + p.size, w = land ? { x: 0, y: 1, z: 0 } : me.walls.length ? pushOut(p, p.size, side ? me.walls.map((o) => ({ ...o, d: o.h })) : me.walls, b) : null
+          const land = !p.flat && me.floor !== null && p.y < num(me.floor) + p.size, w = land ? { x: 0, y: 1, z: 0 } : me.walls.length ? pushOut(p, p.size, side ? me.walls.map((o) => ({ ...o, d: o.h })) : me.walls, b) : null
           if (w) { if (land) p.y = num(me.floor) + p.size; if (p.left > 0) { p.left--; const into = p.vx * num(w.x) + p.vy * (side || land ? num(w.y) : 0) + p.vz * num(w.z); p.vx -= 1.7 * into * num(w.x); if (side || land) p.vy -= 1.7 * into * num(w.y); p.vz -= 1.7 * into * num(w.z) } else { me.onWall?.(p, w.wall ?? null); if (me.blast > 0) me.explode(p, live); p.gone = true } }
           for (const t of live) if (!p.gone && t !== p.from && !p.hits.has(t) && !(t.team && t.team === p.team) && hits(p, t)) { p.hits.add(t); if (me.blast > 0) me.explode(p, live); else { me.onHit?.(t, p, 1); if (p.hits.size > num(me.pierce)) p.gone = true } }
         }

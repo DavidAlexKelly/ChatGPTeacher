@@ -14,7 +14,8 @@ const SPEC = {
 const VEHICLES = new Set(['car', 'truck', 'bike', 'boat', 'plane', 'rocket'])
 /** How it should look right now, worked out from how it's moving. */
 function gait(me, dt, how) {
-  const speed = num(how.speed), g = me.now
+  // On many kits `speed` is how fast it can go, not how fast it's going.
+  const speed = num(how.speedNow ?? (how.vx !== undefined ? Math.hypot(num(how.vx), num(how.vz)) * (how.speed < 0 ? -1 : 1) : how.speed)), g = me.now
   g.t += dt; g.walk += Math.abs(speed) * dt * 4.5 / Math.max(0.3, num(me.size, 1, 0.05))
   g.go += (clamp(Math.abs(speed) / 4, 0, 1) - g.go) * ease(10, dt)
   g.air += ((how.onGround === false ? 1 : 0) - g.air) * ease(12, dt)

@@ -102,6 +102,7 @@ for (const [name, [what, use]] of Object.entries(KITS)) {
   test(name, async (t) => {
     const f = await kit(name, what), { settings, presets = {}, hooks = [] } = f.spec
     await t.test('as it comes', async () => sound(await use(f, {})))
+    for (const [p, own] of Object.entries(presets)) for (const k of Object.keys(own)) assert(k in settings || k in (f.spec.parts ?? {}), `the preset ${p} has ${k}, which isn’t a setting`)
     for (const p of Object.keys(presets)) await t.test(`preset ${p}`, async () => sound(await use(f, { preset: p })))
     await assert.rejects(async () => use(f, { preset: 'nonsense' }), /has no preset/)
     await assert.rejects(async () => use(f, { nonsense: 1 }), /has no setting/)

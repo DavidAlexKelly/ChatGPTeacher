@@ -3,7 +3,7 @@ use club_server::{
     App,
     ai::{Model, claude::Claude, demo::Demo, skills::Skills},
     db::Db,
-    router, seed, teacher,
+    library, router, seed, teacher,
 };
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -28,6 +28,10 @@ struct Args {
     /// Read the AI skills from this folder instead of the built-in copies.
     #[arg(long, env = "CLUB_SKILLS")]
     skills_dir: Option<PathBuf>,
+    /// Say which ready-made kits the AI has used, and which systems it had to
+    /// write itself, then stop.
+    #[arg(long)]
+    kit_report: bool,
 }
 
 type Failure = Box<dyn std::error::Error>;
@@ -50,6 +54,19 @@ async fn run() -> Result<(), Failure> {
         )
         .init();
     let args = Args::parse();
+    if args.kit_report {
+        let path = args.db.unwrap_or_else(|| "club.db".into());
+        if !path.exists() {
+            return Err(format!(
+                "There's no {}. Use --db to say where it is.",
+                path.display()
+            )
+            .into());
+        }
+        let db = Db::open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("{}", db.tx(|c| library::report(c)).map_err(|e| e.1)?);
+        return Ok(());
+    }
     let skills = Skills::load(args.skills_dir.as_deref())?;
     let model: Arc<dyn Model> = if args.demo {
         Arc::new(Demo::default())

@@ -30,7 +30,8 @@ export function track(options) {
       const d = wrap(num(along)); let [lo, hi] = [0, far.length - 1]
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (far[mid] <= d) lo = mid; else hi = mid }
       const [a, b] = [line[lo % m], line[(lo + 1) % m]], l = far[lo + 1] - far[lo] || 1, t = (d - far[lo]) / l, heading = Math.atan2(a[0] - b[0], a[1] - b[1])
-      return { x: a[0] + (b[0] - a[0]) * t + Math.cos(heading) * num(across), y: a[2] + (b[2] - a[2]) * t, z: a[1] + (b[1] - a[1]) * t - Math.sin(heading) * num(across), heading, slope: Math.asin(clamp((b[2] - a[2]) / l, -1, 1)) }
+      // `slope` is hidden from copying, so { ...road.at(0) } can go straight into a vehicle.
+      return Object.defineProperty({ x: a[0] + (b[0] - a[0]) * t + Math.cos(heading) * num(across), y: a[2] + (b[2] - a[2]) * t, z: a[1] + (b[1] - a[1]) * t - Math.sin(heading) * num(across), heading }, 'slope', { value: Math.asin(clamp((b[2] - a[2]) / l, -1, 1)) })
     },
     /** The nearest place on it: { along, across, on, y, heading }. across is to the right. near makes it quicker, and keeps a crossing apart. */
     nearest(p, near) {

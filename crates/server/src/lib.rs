@@ -5,6 +5,7 @@ pub mod db;
 pub mod error;
 pub mod kid;
 pub mod kits;
+pub mod library;
 pub mod maker;
 pub mod mentor;
 pub mod run;

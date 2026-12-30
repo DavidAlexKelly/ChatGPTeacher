@@ -20,6 +20,7 @@ const SPEC = {
 /** The blocks go from 0 to size across, with y up. Block 3, 0, 5 fills from 3, 0, 5 to 4, 1, 6. */
 export function voxels(options) {
   const me = configure('voxels', SPEC, options)
+  me.blocks = { ...SPEC.settings.blocks, ...me.blocks }
   const S = clamp(Math.round(num(me.size, 32)), 2, 96), H = clamp(Math.round(num(me.high, 24)), 2, 96), C = clamp(Math.round(num(me.chunk, 16)), 4, 32), names = ['', ...Object.keys(me.blocks)]
   const data = new Uint8Array(S * S * H), r = random(me.seed), at = (x, y, z) => (y * S + z) * S + x, inside = (x, y, z) => x >= 0 && y >= 0 && z >= 0 && x < S && y < H && z < S
   for (let y = 0; y < H; y++) for (let z = 0; z < S; z++) for (let x = 0; x < S; x++) data[at(x, y, z)] = Math.max(0, names.indexOf(me.parts.make(me, x, y, z, r) ?? ''))

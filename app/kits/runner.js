@@ -50,7 +50,7 @@ export function runner(options) {
       if (me.y <= floor) { me.y = floor; me.vy = Math.max(0, me.vy); me.onGround = !me.upside; if (me.style === 'flap') hurt(null) }
       if (me.style !== 'lanes' && me.style !== 'jump' && me.y + tall >= roof) { me.y = roof - tall; me.vy = Math.min(0, me.vy); me.onGround = me.upside }
     }
-    while (nextAt < me.distance + num(me.ahead, 45, 1, 300)) { for (const t of me.parts.next(me) ?? []) if (me.things.length < 300) me.things.push({ ...t, at: nextAt }); nextAt += Math.max(num(me.tightest, 6, 0.5), num(me.gap, 12, 0.5) - me.distance * num(me.gapLess)) }
+    while (nextAt < me.distance + num(me.ahead, 45, 1, 300)) { for (const t of me.parts.next(me) ?? []) if (me.things.length < 300) me.things.push({ ...t, at: nextAt }); nextAt += Math.max(Math.min(num(me.tightest, 6, 0.5), num(me.gap, 12, 0.5)), num(me.gap, 12, 0.5) - me.distance * num(me.gapLess)) }
     for (const t of me.things) {
       // Where to draw it: along z in lanes, along x from the side.
       const far = t.at - me.distance
