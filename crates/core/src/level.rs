@@ -149,6 +149,10 @@ pub struct Piece {
 pub struct Asset {
     pub kind: String,
     pub group: String,
+    /// The table it's in, such as "leafy trees", if it's one of many.
+    pub family: String,
+    /// What its whole family is.
+    pub about: String,
     pub says: String,
     pub wide: f64,
     pub long: f64,
@@ -171,34 +175,121 @@ pub fn assets() -> &'static [Asset] {
     &ASSETS
 }
 
-/// The library as the level maker reads it: a line for each kind.
+/// The marks after a kind's size, which skills/levels.md explains.
+fn marks(a: &Asset) -> Vec<&'static str> {
+    [
+        (a.fits, "fits"),
+        (a.along, "along"),
+        (a.sky, "sky"),
+        (a.away && !a.sky, "far"),
+        (!a.solid && !a.sky && !a.away, "soft"),
+    ]
+    .into_iter()
+    .filter_map(|(is, mark)| is.then_some(mark))
+    .collect()
+}
+
+fn in_brackets(marks: &[&str]) -> String {
+    if marks.is_empty() {
+        String::new()
+    } else {
+        format!(" [{}]", marks.join(", "))
+    }
+}
+
+/// About how big one of a family is, in as few letters as will do. Two numbers
+/// are how wide and tall it is, when it's about as long as it's wide.
+fn about_how_big(a: &Asset) -> String {
+    let n = |v: f64| {
+        if v < 2.0 {
+            ((v * 10.0).round() / 10.0).to_string()
+        } else {
+            v.round().to_string()
+        }
+    };
+    if (a.wide - a.long).abs() <= a.wide.max(a.long) * 0.15 {
+        format!("{}×{}", n(a.wide.max(a.long)), n(a.tall))
+    } else {
+        format!("{}×{}×{}", n(a.wide), n(a.long), n(a.tall))
+    }
+}
+
+/// Whether two are near enough the same size to say it once.
+fn alike(a: &Asset, b: &Asset) -> bool {
+    [(a.wide, b.wide), (a.long, b.long), (a.tall, b.tall)]
+        .into_iter()
+        .all(|(p, q)| (p - q).abs() <= (p.max(q) * 0.3).max(0.35))
+}
+
+/// The one whose size says it for the most of its family.
+fn usual_size<'a>(all: &[&'a Asset]) -> Option<&'a Asset> {
+    let like = |a: &Asset| all.iter().filter(|b| alike(a, b)).count();
+    let best = all.iter().rev().max_by_key(|a| like(a))?;
+    (like(best) > 1).then_some(*best)
+}
+
+/// The library as the level maker reads it: a line for each kind, or one for a
+/// whole family of them. It's read with every level, so it's kept short.
 pub fn library() -> String {
     let mut out = String::new();
-    let mut group = "";
+    let mut groups: Vec<&str> = Vec::new();
     for a in assets() {
-        if a.group != group {
-            group = &a.group;
-            out += &format!("\n{group}:\n");
+        if !groups.contains(&a.group.as_str()) {
+            groups.push(&a.group);
         }
-        out += &format!("- {} {}×{}×{}", a.kind, a.wide, a.long, a.tall);
-        let marks: Vec<_> = [
-            (a.fits, "fits"),
-            (a.along, "along"),
-            (a.sky, "sky"),
-            (a.away && !a.sky, "far"),
-            (!a.solid && !a.sky && !a.away, "soft"),
-        ]
-        .iter()
-        .filter_map(|(is, mark)| is.then_some(*mark))
-        .collect();
-        if !marks.is_empty() {
-            out += &format!(" [{}]", marks.join(", "));
+    }
+    for group in groups {
+        out += &format!("\n{group}:\n");
+        let mut families: Vec<(&str, Vec<&Asset>)> = Vec::new();
+        for a in assets().iter().filter(|a| a.group == group) {
+            if a.family.is_empty() {
+                let marks = in_brackets(&marks(a));
+                out += &format!("- {} {}×{}×{}{marks}", a.kind, a.wide, a.long, a.tall);
+                out += &format!(": {}.", a.says);
+                if !a.styles.is_empty() {
+                    out += &format!(" Styles: {}.", a.styles.join(", "));
+                }
+                out.push('\n');
+            } else if let Some((_, all)) = families.iter_mut().find(|(f, _)| *f == a.family) {
+                all.push(a);
+            } else {
+                families.push((&a.family, vec![a]));
+            }
         }
-        out += &format!(": {}.", a.says);
-        if !a.styles.is_empty() {
-            out += &format!(" Styles: {}.", a.styles.join(", "));
+        for (family, all) in families {
+            let shared: Vec<_> = marks(all[0])
+                .into_iter()
+                .filter(|m| all.iter().all(|a| marks(a).contains(m)))
+                .collect();
+            let about = &all[0].about;
+            let about = if about.is_empty() {
+                String::new()
+            } else {
+                format!(" ({about})")
+            };
+            let usual = usual_size(&all);
+            let size = usual.map(|a| format!(" {}", about_how_big(a)));
+            let each = all.iter().map(|a| {
+                let mut own = marks(a);
+                own.retain(|m| !shared.contains(m));
+                let says = if a.says.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", a.says)
+                };
+                let size = match usual {
+                    Some(usual) if alike(a, usual) => String::new(),
+                    _ => format!(" {}", about_how_big(a)),
+                };
+                format!("{}{size}{}{says}", a.kind, in_brackets(&own))
+            });
+            let each = each.collect::<Vec<_>>().join(", ");
+            let size = size.unwrap_or_default();
+            out += &format!(
+                "- **{family}**{size}{}{about}: {each}\n",
+                in_brackets(&shared)
+            );
         }
-        out.push('\n');
     }
     out
 }
@@ -399,6 +490,21 @@ impl Level {
     /// Puts right small slips in names, such as "Oak Trees" for a "tree" or a
     /// style there isn't, which aren't worth asking for the whole level again.
     pub fn tidy(&mut self) {
+        // What the AI made itself can have the name of something in the library.
+        // It's the one that was meant, so it keeps its look and gets a new name.
+        for c in &mut self.custom {
+            if !assets().iter().any(|a| a.kind == c.name) {
+                continue;
+            }
+            let (old, new) = (c.name.clone(), format!("own_{}", c.name));
+            let kinds = self.objects.iter_mut().map(|o| &mut o.kind);
+            for kind in kinds.chain(self.scenery.iter_mut().map(|s| &mut s.kind)) {
+                if *kind == old {
+                    kind.clone_from(&new);
+                }
+            }
+            c.name = new;
+        }
         let own: Vec<String> = self.custom.iter().map(|c| c.name.clone()).collect();
         let kinds = self.objects.iter_mut().map(|o| &mut o.kind);
         for kind in kinds.chain(self.scenery.iter_mut().map(|s| &mut s.kind)) {

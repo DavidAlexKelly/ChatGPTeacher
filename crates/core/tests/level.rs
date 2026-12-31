@@ -193,10 +193,25 @@ fn teapot(name: &str) -> Value {
 
 #[test]
 fn the_library_is_there_to_choose_from() {
-    assert!(assets().len() > 200);
+    assert!(assets().len() > 2000);
     let told = library();
     assert!(told.contains("- castle 18×18×9 [fits]: a whole castle"));
     assert!(told.contains("Styles: wood, stone, rope, steel."));
+    // A family is one line, with what's the same for all of them said once.
+    let trees = told.lines().find(|l| l.starts_with("- **leafy trees**"));
+    assert!(trees.unwrap().contains(" oak_tree") && trees.unwrap().contains(", maple_tree"));
+    let pets = told.lines().find(|l| l.starts_with("- **pets**")).unwrap();
+    assert!(
+        pets.contains(" [along] (") && pets.contains(": dog") && pets.matches("along").count() == 1
+    );
+    let names: std::collections::HashSet<&str> = told
+        .split(|c: char| !c.is_ascii_lowercase() && c != '_')
+        .collect();
+    for a in assets() {
+        assert!(names.contains(a.kind.as_str()), "{}", a.kind);
+    }
+    // It's read with every level, so it mustn't grow without anyone noticing.
+    assert!(told.len() < 62_000, "{} letters", told.len());
     // Each of them can be used, in each of its styles.
     for a in assets() {
         for style in a.styles.iter().map(String::as_str).chain([""]) {
@@ -214,10 +229,14 @@ fn the_library_is_there_to_choose_from() {
 
 #[test]
 fn what_isnt_in_the_library_is_made_for_the_level() {
-    let good = with(json!({"kind": "teapot"}), teapot("teapot"));
+    let good = with(json!({"kind": "moon_teapot"}), teapot("moon_teapot"));
     good.check(View::ThreeD, &owned()).unwrap();
     let bad = [
-        (json!({"kind": "teapot"}), json!([]), "build it in custom"),
+        (
+            json!({"kind": "moon_teapot"}),
+            json!([]),
+            "build it in custom",
+        ),
         (json!({}), teapot("bridge"), "already in the library"),
         (
             json!({}),
@@ -251,17 +270,27 @@ fn what_isnt_in_the_library_is_made_for_the_level() {
 #[test]
 fn small_slips_in_a_name_are_put_right() {
     for (said, meant) in [
-        ("Oak Trees", "tree"),
+        ("Oak Trees", "oak_tree"),
+        ("Lumpy Trees", "tree"),
         ("hot-air balloon", "hot_air_balloon"),
         ("wooden_benches", "bench"),
-        ("Teapot", "Teapot"),
-        ("dragon", "dragon"),
+        ("Moon Teapot", "Moon Teapot"),
+        ("gloopasaurus", "gloopasaurus"),
     ] {
-        let mut p = with(json!({"kind": said, "style": "odd"}), teapot("Teapot"));
+        let mut p = with(json!({"kind": said, "style": "odd"}), teapot("Moon Teapot"));
         p.level.tidy();
         assert_eq!(p.level.objects[0].kind, meant);
         assert_eq!(p.level.objects[0].style, "");
     }
+}
+
+#[test]
+fn something_made_with_a_name_from_the_library_gets_its_own() {
+    let mut p = with(json!({"kind": "teapot"}), teapot("teapot"));
+    p.level.tidy();
+    assert_eq!(p.level.custom[0].name, "own_teapot");
+    assert_eq!(p.level.objects[0].kind, "own_teapot");
+    p.check(View::ThreeD, &owned()).unwrap();
 }
 
 #[test]

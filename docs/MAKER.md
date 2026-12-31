@@ -108,9 +108,11 @@ Neither of these ever does the child's job. A look can't bring a move, and nothi
 
 **A level.** Describe one, or a change to the one there is. The AI sends plain data: land, painted surfaces, water, solid pieces, things from the library, scenery, and where the child's own things go. `crates/core/src/level.rs` says what's allowed. Every thing in the game must be in it, unless the child asked to leave it out, and it can't bring new ones. `app/kits/maker-level.js` draws it and says how high the land is, the same way in 3D, from the side and from above.
 
-- **The library** is over 200 functions in `app/kits/maker-assets.js`: houses, castles, bridges, trees, vehicles, furniture and so on. The AI names one, with a size, colours and a style, and the function builds it from simple shapes. That's far less for the AI to write. The child never sees the library, only what comes out of it.
+- **The library** has over 2,300 kinds of thing: buildings, trees, animals, people, vehicles, furniture, food and so on. The AI names one, with a size and colours, and a function builds it from simple shapes. About 200 stand alone in `app/kits/maker-assets.js`, some with styles. The rest are in families, such as leafy trees or bikes, where one function makes many different shapes. That's far less for the AI to write. The child never sees the library, only what comes out of it.
 - **What the library hasn't got,** the AI builds itself in the level's `custom`, out of the same shapes. It's drawn and bumped into like the rest.
-- To add to the library, write another `add(...)` in that file, then run `UPDATE=1 node --test test/assets.test.mjs` in `app`. That writes `crates/core/src/assets.json` again, which the server checks levels against and shows to the AI. A name can't be taken away or changed, as saved levels use it.
+- To add to the library, add a row to a family in `maker-nature.js`, `maker-places.js`, `maker-rides.js`, `maker-things.js` or `maker-life.js`, or write another `add(...)` in `maker-assets.js`. Then run `UPDATE=1 node --test test/assets.test.mjs` in `app`. That writes `crates/core/src/assets.json` again, which the server checks levels against and shows to the AI. A name can't be taken away or changed, as saved levels use it.
+- The library is a file of its own, which a game only loads when its level has something from it. The engine is loaded by every game, so keep `maker-assets.js` out of it: `maker-level.js` fetches it.
+- The whole list is sent with each level, and kept ready for an hour. `library()` in `level.rs` writes it as briefly as it can, with one line for each family, and a test says so if it grows past 62,000 letters.
 - A slope that rises more than 1.6 for each step along is a wall. Steps up to 0.35 can be walked up.
 - It goes in once, when the child isn't playing. The level before is kept, with where everything was.
 - After that everything can be dragged as always. The land and scenery only change by describing.
@@ -139,7 +141,7 @@ Neither of these ever does the child's job. A look can't bring a move, and nothi
 | `crates/server/src/maker.rs` | Kits, saving, making blocks, asking for things, help |
 | `crates/server/src/kits/` | The ready-made kits and hand-written blocks, which are also the examples the AI copies from |
 | `app/kits/maker-level.js` | Levels: the land, solid pieces, water and scenery, in every view |
-| `app/kits/maker-assets.js` | The library a level is built from |
+| `app/kits/maker-assets.js` | The library a level is built from. `maker-nature.js`, `maker-places.js`, `maker-rides.js`, `maker-things.js` and `maker-life.js` hold its families, and `maker-shapes.js` what they share |
 | `crates/core/src/level.rs` | What a level may have in it |
 | `crates/core/src/assets.json` | The list of what's in the library, written by `app/test/assets.test.mjs` |
 | `skills/kit.md`, `parts.md`, `levels.md`, `blocks.md`, `helper.md`, `maker-checker.md` | Choosing things, making and changing them, laying out levels, making blocks, hints, and checking |

@@ -11,14 +11,21 @@ Use their thing where they have one that fits. A game with a Platform thing uses
 
 ## The library comes first
 
-`<library>` lists everything that's ready-made: houses, castles, bridges, trees, cars, furniture and much more. You only say its name and where it goes, and our engine builds it. **For each thing the level needs, use the first of these that works:**
+`<library>` lists everything that's ready-made, over 2,000 kinds: buildings, trees, animals, people, vehicles, furniture, food and much more. You only say its name and where it goes, and our engine builds it. **For each thing the level needs, use the first of these that works:**
 
-1. **A kind from the library.** Look for one that's near enough. An oak is a `tree`, a cottage is a `house` with `style` `cottage`, a spooky wood is `bare_tree`, and a wall of ice is a `wall` with an ice `colour`.
+1. **A kind from the library.** Look for the one that fits best, under every heading it could be under. If there's no exact one, take one that's near enough and change its `colour`, `trim` or size: a purple oak is an `oak_tree` with a purple `colour`.
 2. **A few kinds put together.** A farm is a `barn`, a `silo`, `crops` and a `fence`. A village is some `house`s, a `well` and a `market_stall`.
 3. **`pieces`,** for plain solid shapes of an exact size, such as the platforms of an obstacle course.
-4. **`custom`,** only when the child asked for something that isn't in the library and nothing in it would do, such as a giant teapot or a dragon statue. Then do build it, and don't leave it out or swap it for something else.
+4. **`custom`,** only when the child asked for something that isn't in the library and nothing in it would do, such as a sandwich with legs or a shop shaped like a snail. Then do build it, and don't leave it out or swap it for something else.
 
-How to read a line: `- bridge 4×12×1.4 [fits, along]: …` is its usual wide × long × tall in steps.
+**Mix them.** One kind over and over looks dull. A wood is three or four kinds of tree and a log or two. A street is five different houses, not one house five times. Use the same kind again where things really do match, such as street lamps or a fence.
+
+How to read a line:
+
+- `- bridge 4×12×1.4 [fits, along]: …` is one kind, with its usual wide × long × tall in steps. Only these have a `style`.
+- `- **pets** 0.3×1.4×0.8 [along] (cats, dogs…): dog, sheepdog, big_fluffy_dog 0.6×2×1.2, …` is a family of kinds. `pets` is only a heading: use a name from after the colon. The size and marks at the front are for all of them, except where one has its own after its name. With just two numbers, `5×7` is wide × tall, and it's about as long as it's wide.
+
+The marks:
 
 - **`fits`**: it builds itself to the size you give, with more posts, windows, floors or steps. Set `wide`, `long` and `tall` on these freely: one long `fence`, not ten. Without it, a thing is stretched to the size you give, so keep near its usual shape.
 - **`along`**: its `long` is the way it goes, towards its `direction`. In `side` it runs across the screen, 90 to the right or 270 to the left, and its `long` is how far along it goes.

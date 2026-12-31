@@ -6,7 +6,8 @@ import test from 'node:test'
 import './kits-hooks.mjs'
 import './page.mjs'
 const { LIBRARY, SHAPES, build, catalogue, extent } = await import('kits/maker-assets')
-const { drawFlat, plan } = await import('kits/maker-level')
+const { drawFlat, library, plan } = await import('kits/maker-level')
+await library({ objects: [{}] })
 const LIST = new URL('../../crates/core/src/assets.json', import.meta.url)
 const every = Object.entries(LIBRARY).flatMap(([kind, a]) => (a.styles.length ? a.styles : ['']).map((style) => [kind, style, a]))
 const item = (kind, more) => ({ kind, x: 0, y: 0, height: 0, direction: 90, wide: 0, long: 0, tall: 0, size: 1, colour: '', trim: '', style: '', solid: true, repeat: { times: 1, x: 0, y: 0, height: 0 }, ...more })
@@ -18,7 +19,7 @@ test('the list the server reads is the same as the library', () => {
 })
 
 test('each kind and style makes shapes about as big as it says', () => {
-  assert.ok(Object.keys(LIBRARY).length > 200)
+  assert.ok(Object.keys(LIBRARY).length > 2000)
   for (const [kind, style, a] of every) {
     const { shapes, wide, long, tall } = build(kind, { style }), said = `${kind} ${style}`
     assert.ok(shapes.length && shapes.length <= 160, `${said}: ${shapes.length} shapes`)
@@ -31,6 +32,16 @@ test('each kind and style makes shapes about as big as it says', () => {
     const e = extent(shapes)
     assert.ok(e.wide < wide * 2.3 + 0.5 && e.tall > tall * 0.45, `${said}: ${JSON.stringify(e)}`)
     assert.match(kind, /^[a-z_]+$/)
+  }
+})
+
+test('no two of a family are the same thing, unless they say how they differ', () => {
+  const seen = new Map()
+  for (const [kind, a] of Object.entries(LIBRARY)) {
+    if (!a.family) continue
+    const look = a.family + JSON.stringify(build(kind).shapes)
+    assert.ok(!seen.has(look), `${kind} looks just like ${seen.get(look)}`)
+    seen.set(look, kind)
   }
 })
 

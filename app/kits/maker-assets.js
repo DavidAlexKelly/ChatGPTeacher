@@ -7,18 +7,13 @@
 // from there. `over` brings one in front of what it's on in a flat picture. The list the AI reads is crates/core/src/assets.json. Make it
 // again with: UPDATE=1 node --test app/test/assets.test.mjs
 import { random } from 'kits/random'
-const RAD = Math.PI / 180
-const [WOOD, DARKWOOD, STONE, DARK, WHITE, GLASS, LIGHT, LEAF, IRON, RED, GOLD, STRAW, WATER] = ['#9a6b42', '#6b4226', '#a7a9b4', '#3d405b', '#ffffff', '#9ec5e8', '#ffe8a3', '#3f8f4f', '#5c677d', '#c8453b', '#ffd166', '#e0bb62', '#4aa8dc']
-export const SHAPES = ['box', 'ball', 'cone', 'post', 'pyramid', 'roof', 'wedge', 'dome', 'ring']
-/** A colour, lighter or darker. */
-export function shade(colour, by) {
-  const n = parseInt(String(colour).slice(1), 16) || 0
-  return `#${[16, 8, 0].map((s) => Math.round(Math.min(255, Math.max(0, ((n >> s) & 255) * by))).toString(16).padStart(2, '0')).join('')}`
-}
-const range = (n, f) => Array.from({ length: Math.max(0, Math.min(200, Math.round(n))) }, (_, i) => f(i))
-/** Spaces things evenly from one end to the other, about `gap` apart. */
-const spread = (long, gap, f) => { const n = Math.max(1, Math.min(120, Math.round(long / gap))); for (let i = 0; i <= n; i++) f(-long / 2 + (long * i) / n, i, n) }
-const round = (n, f) => range(n, (i) => f(Math.sin((i / n) * Math.PI * 2), Math.cos((i / n) * Math.PI * 2), (i / n) * 360, i))
+import { DARK, DARKWOOD, GLASS, GOLD, IRON, LEAF, LIGHT, RAD, RED, SHAPES, STONE, STRAW, WATER, WHITE, WOOD, range, round, shade, spread, tipped, corners, extent } from 'kits/maker-shapes'
+import nature from 'kits/maker-nature'
+import places from 'kits/maker-places'
+import rides from 'kits/maker-rides'
+import things from 'kits/maker-things'
+import life from 'kits/maker-life'
+export { SHAPES, extent, shade }
 
 /** What a function draws with. What's solid: 1 always, 2 only where they can
  * walk round it (not from the side), 3 to stand on (not from above). */
@@ -44,6 +39,23 @@ function maker() {
   m.teeth = (x, y, z, long, thick, c, turn = 0) => spread(long - 0.5, 1.1, (a) => { const [s, k] = [Math.sin(turn * RAD), Math.cos(turn * RAD)]; m.box(x + a * k, y - a * s, z, 0.55, thick, 0.5, c, { turn }) })
   m.rails = (x, long, z, t, c, thick = 0.12) => { spread(long - thick, 1.6, (y) => m.box(x, y, z, thick, thick, t, c)); for (const u of [0.5, 0.95]) m.box(x, 0, z + t * u - 0.05, thick * 0.8, long, 0.1, c) }
   m.leaves = (x, y, z, r, c, n = 4) => { m.ball(x, y, z, r * 1.7, r * 1.7, r * 1.5, c); round(n, (s, k, _, i) => m.ball(x + s * r * 0.55, y + k * r * 0.55, z - r * 0.3 + (i % 2) * r * 0.35, r * 1.25, r * 1.25, r * 1.1, shade(c, 0.86 + (i % 3) * 0.06))) }
+  /** Draws some of it apart, then puts it here, `k` times the size. */
+  m.put = (x, y, z, k, f, turn = 0, paint = null) => {
+    const from = out.length, [s, c] = [Math.sin(turn * RAD), Math.cos(turn * RAD)]
+    f(m)
+    for (const q of out.slice(from)) {
+      ;[q.x, q.y, q.z] = [x + k * (q.x * c + q.y * s), y + k * (q.y * c - q.x * s), z + k * q.z]
+      q.w *= k; q.l *= k; q.t *= k; q.turn = (q.turn ?? 0) + turn
+      if (q.over) q.over *= k
+      if (paint) { q.c = paint(q.c); delete q.glow; delete q.glass }
+    }
+  }
+  /** Something else from the library, as part of this. It isn't solid by itself. */
+  m.thing = (kind, x, y, z, k = 1, turn = 0, { paint, ...o } = {}) => {
+    const a = LIBRARY[kind], from = out.length
+    m.put(x, y, z, k, () => a.build(m, { w: a.wide, l: a.long, t: a.tall, c: a.colour, c2: a.trim, style: a.styles[0], r: random(kind), ...o }), turn, paint)
+    for (let i = out.length - 1; i >= from; i--) if (out[i].hidden) out.splice(i, 1); else delete out[i].solid
+  }
   return m
 }
 
@@ -348,6 +360,28 @@ add('generator', [2.4, 2.4, 2.8], '#6c757d', '#80ed99', 'a humming power machine
 add('laser_gate', [3, 0.5, 3], '#6c757d', '#ff0054', 'two posts with beams between. The beams are only for looks', (m, { w, t, c, c2 }) => { for (const x of [-1, 1]) m.box(x * (w / 2 - 0.2), 0, 0, 0.4, 0.5, t, c, { solid: 2 }); spread(t - 0.9, 0.6, (z) => m.post(-w / 2 + 0.3, 0, t / 2 + z, 0.06, 0.06, w - 0.6, c2, { roll: 90, glow: 1 })) }, { fits: true })
 add('arcade_machine', [1, 1, 2.2], '#6a4c93', '#4cc9f0', 'an arcade machine', (m, { c, c2 }) => { m.box(0, -0.1, 0, 0.95, 0.75, 1, c); m.box(0, -0.2, 1, 0.95, 0.55, 1.15, c); m.box(0, 0.2, 0.9, 0.95, 0.4, 0.12, DARK); m.box(0, 0.09, 1.15, 0.75, 0.05, 0.6, c2, { glow: 1 }); m.box(0, 0.09, 1.86, 0.85, 0.06, 0.24, GOLD, { glow: 1 }); m.post(-0.22, 0.22, 1, 0.05, 0.05, 0.2, IRON); m.ball(-0.22, 0.22, 1.16, 0.13, 0.13, 0.13, RED); for (const x of [0.08, 0.26]) m.ball(x, 0.22, 1, 0.12, 0.12, 0.08, GOLD) })
 
+// ---- families: one function, and a table of what it can make ----
+
+/** Each row may have c and c2 (its colours), k (how many times the size),
+ * `size` if it builds itself to fit, x (a function for anything extra), says,
+ * and whatever its function reads. The size of the rest is measured. */
+function family(name, says, build, rows, more = {}) {
+  for (const [kind, { c = '#a7a9b4', c2 = '#6b4226', k = 1, size, x, says: also = '', along = !!more.along, ...o }] of Object.entries(rows)) {
+    if (LIBRARY[kind]) throw new Error(`There are two of ${kind}`)
+    const make = (m, want) => { const { w, l, t, r, ...paint } = want, all = { ...o, ...paint, random: r, ...(more.fits ? { w, l, t } : {}) }; m.put(0, 0, 0, k, () => { build(m, all); x?.(m, all) }) }
+    let is
+    const big = () => { if (!is) { const m = maker(); make(m, { c, c2, r: random(kind), w: 1, l: 1, t: 1 }); const e = extent(m.out); is = [e.wide, e.long, e.tall].map((n) => Math.max(0.1, Math.round(n * 10) / 10)) } return is }
+    LIBRARY[kind] = { group, family: name, about: says, colour: c, trim: c2, says: also, styles: [], solid: true, build: make, ...more, along }
+    ;['wide', 'long', 'tall'].forEach((side, i) => Object.defineProperty(LIBRARY[kind], side, { enumerable: true, get: () => (size ?? big())[i] }))
+  }
+}
+const within = (name) => { group = name }
+nature(family, within)
+places(family, within)
+rides(family, within)
+things(family, within)
+life(family, within)
+
 // ---- making them ----
 
 const cache = new Map()
@@ -389,45 +423,6 @@ function stretched(q, a, b, c) {
   const by = (v) => { const [x, y, z] = tipped(v, q); return Math.hypot(x * a, y * b, z * c) }
   return { ...q, x: q.x * a, y: q.y * b, z: q.z * c, w: q.w * by([1, 0, 0]), l: q.l * by([0, 1, 0]), t: q.t * by([0, 0, 1]) }
 }
-/** A direction of its own, once it's tipped and turned. */
-export function tipped([x, y, z], { turn = 0, lean = 0, roll = 0 }) {
-  let [s, c] = [Math.sin(roll * RAD), Math.cos(roll * RAD)]
-  ;[x, z] = [x * c + z * s, -x * s + z * c]
-  ;[s, c] = [Math.sin(lean * RAD), Math.cos(lean * RAD)]
-  ;[y, z] = [y * c + z * s, -y * s + z * c]
-  ;[s, c] = [Math.sin(turn * RAD), Math.cos(turn * RAD)]
-  return [x * c + y * s, -x * s + y * c, z]
-}
-const RIM = range(20, (i) => [Math.sin((i / 20) * Math.PI * 2) / 2, Math.cos((i / 20) * Math.PI * 2) / 2])
-const FLAT = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
-const belt = (rows) => rows.flatMap(([z, r]) => RIM.map(([x, y]) => [x * r, y * r, z]))
-const CORNERS = {
-  box: [...FLAT.map((p) => [...p, 0]), ...FLAT.map((p) => [...p, 1])],
-  post: belt([[0, 1], [1, 1]]),
-  cone: [...belt([[0, 1]]), [0, 0, 1]],
-  pyramid: [...FLAT.map((p) => [...p, 0]), [0, 0, 1]],
-  roof: [...FLAT.map((p) => [...p, 0]), [0, -0.5, 1], [0, 0.5, 1]],
-  wedge: [...FLAT.map((p) => [...p, 0]), [-0.5, 0.5, 1], [0.5, 0.5, 1]],
-  ball: [[0, 0, 0], [0, 0, 1], ...belt([0.02, 0.1, 0.21, 0.35, 0.5, 0.65, 0.79, 0.9, 0.98].map((z) => [z, 2 * Math.sqrt(z * (1 - z))]))],
-  dome: [[0, 0, 1], ...belt([0, 0.26, 0.5, 0.71, 0.87, 0.97].map((z) => [z, Math.sqrt(1 - z * z)]))],
-  // It stands up, so that it can be gone through.
-  ring: range(24, (i) => [Math.sin((i / 24) * Math.PI * 2) / 2, 0, 0.5 + Math.cos((i / 24) * Math.PI * 2) / 2]),
-}
-/** Where a shape's corners are. */
-export const corners = (q) => CORNERS[q.s].map(([x, y, z]) => { const [a, b, c] = tipped([x * q.w, y * q.l, z * q.t], q); return [q.x + a, q.y + b, q.z + c] })
-// The sides of the ones with flat faces, each going round it anticlockwise.
-export const FACES = {
-  box: [[3, 2, 1, 0], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]],
-  pyramid: [[3, 2, 1, 0], [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]],
-  roof: [[3, 2, 1, 0], [0, 1, 4], [2, 3, 5], [1, 2, 5, 4], [3, 0, 4, 5]],
-  wedge: [[3, 2, 1, 0], [2, 3, 4, 5], [0, 1, 5, 4], [1, 2, 5], [3, 0, 4]],
-}
-/** How big all of it is, from its middle. */
-export function extent(shapes) {
-  let [w, l, t] = [0.1, 0.1, 0.1]
-  for (const q of shapes) for (const [x, y, z] of corners(q)) { w = Math.max(w, Math.abs(x) * 2); l = Math.max(l, Math.abs(y) * 2); t = Math.max(t, z) }
-  return { wide: w, long: l, tall: t }
-}
 /** The box round a tipped shape. Its middle moves too. */
 function around(q) {
   const all = corners({ ...q, turn: 0 }), side = (i) => [Math.min(...all.map((p) => p[i])), Math.max(...all.map((p) => p[i]))]
@@ -437,4 +432,4 @@ function around(q) {
 }
 
 /** The list, for crates/core/src/assets.json. */
-export const catalogue = () => Object.entries(LIBRARY).map(([kind, a]) => ({ kind, group: a.group, says: a.says, wide: a.wide, long: a.long, tall: a.tall, styles: a.styles, solid: a.solid, fits: !!a.fits, sky: !!a.sky, away: !!a.away, along: !!a.along, shapes: Math.max(...[undefined, ...a.styles].map((style) => build(kind, { style }).shapes.length)) }))
+export const catalogue = () => Object.entries(LIBRARY).map(([kind, a]) => ({ kind, group: a.group, family: a.family ?? '', says: a.family && !a.says ? '' : a.says, about: a.about ?? '', wide: a.wide, long: a.long, tall: a.tall, styles: a.styles, solid: a.solid, fits: !!a.fits, sky: !!a.sky, away: !!a.away, along: !!a.along, shapes: Math.max(...[undefined, ...a.styles].map((style) => build(kind, { style }).shapes.length)) }))

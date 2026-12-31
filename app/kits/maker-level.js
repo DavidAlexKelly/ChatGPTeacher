@@ -1,8 +1,15 @@
 // The lay of the land in a Maker game: hills, water, solid pieces and scenery.
 // It's made from the plain data in crates/core/src/level.rs, and nothing in it
 // ever does anything by itself. Every view uses the same shapes.
-import { FACES, LIBRARY, build, corners, shade } from 'kits/maker-assets'
+import { FACES, corners, shade } from 'kits/maker-shapes'
 import { random } from 'kits/random'
+
+// Most games have no level, and the library is big, so it's only fetched once
+// there's something in a level to build with it.
+let LIBRARY = {}, build = null
+export async function library(level) {
+  if (!build && (level?.objects?.length || level?.scenery?.length)) ({ LIBRARY, build } = await import('kits/maker-assets'))
+}
 const RAD = Math.PI / 180
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
 const num = (v) => (Number.isFinite(+v) ? +v : 0)
@@ -64,7 +71,7 @@ export function plan(level, view, things = []) {
       else solid(q.shape === 'ramp' && Math.abs(s) < 0.5 ? 'block' : q.shape, at, Math.abs(w * c) + Math.abs(l * s), 1, t, s < 0 ? 270 : 90)
     }
   }
-  const objects = list(level?.objects).flatMap((o) => Array.from({ length: clamp(Math.round(num(o.repeat?.times)), 1, 200) }, (_, i) => {
+  const objects = list(build && level?.objects).flatMap((o) => Array.from({ length: clamp(Math.round(num(o.repeat?.times)), 1, 200) }, (_, i) => {
     const [x, y] = [num(o.x) + i * num(o.repeat?.x), num(o.y) + i * num(o.repeat?.y)], up = num(o.height) + i * num(o.repeat?.height)
     const [size, spec] = [clamp(num(o.size) || 1, 0.1, 10), LIBRARY[o.kind]]
     // One that builds itself to size gets more windows, not bigger ones.
@@ -88,7 +95,7 @@ export function plan(level, view, things = []) {
     return !things.some((t) => (t.covers ? t.covers(x, y) : Math.hypot(x - t.x, y - t.y) < t.room + r + 0.5))
   }
   const big = [] // Houses and such, which mustn't stand inside each other.
-  const scenery = list(level?.scenery).flatMap((g, n) => {
+  const scenery = list(build && level?.scenery).flatMap((g, n) => {
     const out = [], one = !num(g.wide) && !num(g.long)
     for (let i = 0; i < clamp(Math.round(num(g.many)), 1, 200); i++) {
       // Each has chances of its own, so moving one thing doesn't move them all.
