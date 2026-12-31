@@ -1,5 +1,5 @@
 use club_core::{
-    level::{Level, Owned, Plan, assets, library},
+    level::{Edits, Level, List, Owned, Plan, Thing, Which, assets, library, picked},
     maker::{About, Play, View},
 };
 use serde_json::{Value, json};
@@ -298,4 +298,103 @@ fn a_level_from_before_the_library_still_opens() {
     // `plan` has no objects and no custom.
     let l = plan(|_| {}).level;
     assert!(l.objects.is_empty() && l.custom.is_empty());
+}
+
+#[test]
+fn only_what_suits_a_level_is_shown_with_the_basics_and_whats_there() {
+    let pick = |names: &[&str], now: Option<&Level>| {
+        picked(
+            &names.iter().map(|n| n.to_string()).collect::<Vec<_>>(),
+            now,
+        )
+    };
+    assert_eq!(pick(&[], None), None);
+    assert_eq!(pick(&["", "sandwich with legs"], None), None);
+    let one = pick(&["Ferris Wheel"], None).unwrap();
+    assert!(one.contains("- ferris_wheel ") && one.contains("- tree "));
+    assert!(!one.contains("- igloo "), "{one}");
+    // Every basic is real, and nothing is said twice.
+    let all = library();
+    let lines: Vec<&str> = one.lines().filter(|l| l.starts_with("- ")).collect();
+    assert!(lines.len() > 20 && lines.iter().all(|l| all.contains(l)));
+    let family = &assets()
+        .iter()
+        .find(|a| !a.family.is_empty())
+        .unwrap()
+        .family;
+    assert!(pick(&[family.as_str()], None).unwrap().contains(family));
+
+    let text = include_str!("../../server/src/kits/levels/3d.json");
+    let level = serde_json::from_str::<Plan>(text).unwrap().level;
+    let now = pick(&["igloo"], Some(&level)).unwrap();
+    for o in &level.objects {
+        assert!(
+            now.contains(o.kind.as_str()) || level.custom.iter().any(|c| c.name == o.kind),
+            "{}",
+            o.kind
+        );
+    }
+    let everything: Vec<String> = assets().iter().map(|a| a.kind.clone()).collect();
+    assert!(picked(&everything, None).unwrap().len() < all.len() / 3);
+}
+
+#[test]
+fn changes_leave_the_rest_of_a_level_alone() {
+    let text = include_str!("../../server/src/kits/levels/3d.json");
+    let old: Plan = serde_json::from_str(text).unwrap();
+    let whole = Edits::from(old.clone());
+    assert_eq!(whole.clone().apply(None).unwrap(), old);
+    assert_eq!(whole.apply(Some(&old)).unwrap(), old, "starting again");
+
+    let none = || Edits {
+        say: old.say.clone(),
+        start_again: false,
+        take_out: vec![],
+        sky: String::new(),
+        ground: String::new(),
+        land: vec![],
+        surfaces: vec![],
+        water: vec![],
+        pieces: vec![],
+        scenery: vec![],
+        objects: vec![],
+        custom: vec![],
+        things: vec![],
+        left_out: vec![],
+    };
+    assert_eq!(none().apply(Some(&old)).unwrap(), old);
+
+    let first = old.things[0].name.clone();
+    let mut e = none();
+    e.sky = "#000000".into();
+    e.objects = vec![old.level.objects[0].clone()];
+    e.take_out = vec![Which {
+        list: List::Objects,
+        n: 0,
+    }];
+    e.things = vec![Thing {
+        x: 1.5,
+        ..old.things[0].clone()
+    }];
+    let new = e.clone().apply(Some(&old)).unwrap();
+    assert_eq!(new.level.sky, "#000000");
+    assert_eq!(new.level.objects.len(), old.level.objects.len());
+    assert_eq!(new.level.objects.last(), old.level.objects.first());
+    let of = |p: &Plan, name: &str| p.things.iter().filter(|t| t.name == name).count();
+    assert_eq!(of(&new, &first), 1, "all its old places are gone");
+    let others = old.things.iter().filter(|t| t.name != first).count();
+    assert_eq!(new.things.len(), others + 1);
+
+    // Left out, and then back.
+    let mut out = none();
+    out.left_out = vec![first.to_uppercase()];
+    let out = out.apply(Some(&old)).unwrap();
+    assert_eq!((of(&out, &first), out.left_out.len()), (0, 1));
+    let back = e.clone().apply(Some(&out)).unwrap();
+    assert_eq!((of(&back, &first), back.left_out.len()), (1, 0));
+
+    e.take_out[0].n = 500;
+    let no = e.apply(Some(&old)).unwrap_err();
+    assert!(no.0.contains("no number 500 in objects"), "{no}");
+    assert!(old.level.numbered().contains("\nobjects n 0: {"));
 }

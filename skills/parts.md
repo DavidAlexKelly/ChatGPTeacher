@@ -140,7 +140,11 @@ Everything suits a child of this age. Nothing gory, cruel, frightening or adult.
 
 ## Changing a part
 
-Sometimes you get the part as it is now and one thing to change. Send the whole part again, with that done. Keep everything else the same.
+Sometimes you get the part as it is now and one thing to change. Do that, and keep everything else the same. For most changes, send only edits, with no `<about>` or `<code>` round them:
+
+<edit><old>text to replace</old><new>what replaces it</new></edit>
+
+Each `old` must be copied exactly from the part, and appear in it exactly once. It can be in the `<about>` or in the code. Send as many edits as you need. When most of it changes, send the whole part again instead. `<edits_are_made_to>` says which one they're made to: `<the_part_now>`, or `<your_last_try>`.
 
 - **A new move:** add it. Its looks, its colours and all its moves stay.
 - **A new look:** change its looks, its size, its colours or what counts as touching it, as the child asks, and all its moves still work. If they want it to look like something else altogether, redraw it from nothing. Do what they said and no more: "give it a hat" is the same thing with a hat. Colours in `colours` are the ones it has now, and they may add, change or rename them. If it's to be bigger, change the drawing and `size` together.
@@ -149,6 +153,6 @@ Sometimes you get the part as it is now and one thing to change. Send the whole 
 
 **Moves it has must keep their `id`, `kind` and inputs**, or the child's game breaks. Some older parts have moves for driving or jumping: keep those too.
 
-If you're told about problems, fix those and send the whole part again.
+If you're told about problems, fix those and leave the rest. Edits do for this too, when there's something to edit.
 
 Two finished parts follow. They show the format and the quality, not what yours should look like.

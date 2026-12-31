@@ -228,12 +228,57 @@ fn usual_size<'a>(all: &[&'a Asset]) -> Option<&'a Asset> {
     (like(best) > 1).then_some(*best)
 }
 
-/// The library as the level maker reads it: a line for each kind, or one for a
-/// whole family of them. It's read with every level, so it's kept short.
+/// The whole library, for choosing from: a line for each kind, or one for a
+/// whole family of them. It's read for every level, so it's kept short.
 pub fn library() -> String {
+    listed(&assets().iter().collect::<Vec<_>>())
+}
+
+/// What nearly every level can use, whatever else was picked for it.
+const BASICS: &[&str] = &[
+    "tree", "pine", "bush", "grass", "flower", "rock", "boulder", "mountain", "cloud", "house",
+    "bridge", "stairs", "ramp", "platform", "wall", "fence", "gate", "tunnel", "lamp", "signpost",
+    "bench", "crate", "barrel", "arch", "tower",
+];
+/// More than this and it's hardly a choice.
+const MOST_PICKED: usize = 250;
+
+/// The part of the library that was picked for one level, by the names of kinds
+/// or of whole families. The basics are always there, and so is everything in
+/// the level already. `None` when nothing that was picked is real.
+pub fn picked(names: &[String], now: Option<&Level>) -> Option<String> {
+    let mut chosen = BTreeSet::new();
+    for name in names {
+        let name = name.trim().to_lowercase();
+        if name.is_empty() {
+            continue;
+        }
+        let kind = name.replace([' ', '-'], "_");
+        for a in assets() {
+            if chosen.len() < MOST_PICKED && (a.kind == kind || a.family == name) {
+                chosen.insert(a.kind.as_str());
+            }
+        }
+    }
+    if chosen.is_empty() {
+        return None;
+    }
+    chosen.extend(BASICS);
+    if let Some(l) = now {
+        chosen.extend(l.objects.iter().map(|o| o.kind.as_str()));
+        chosen.extend(l.scenery.iter().map(|s| s.kind.as_str()));
+    }
+    let all: Vec<&Asset> = assets()
+        .iter()
+        .filter(|a| chosen.contains(a.kind.as_str()))
+        .collect();
+    Some(listed(&all))
+}
+
+fn listed(all: &[&Asset]) -> String {
     let mut out = String::new();
     let mut groups: Vec<&str> = Vec::new();
-    for a in assets() {
+    for a in all {
         if !groups.contains(&a.group.as_str()) {
             groups.push(&a.group);
         }
@@ -241,7 +286,7 @@ pub fn library() -> String {
     for group in groups {
         out += &format!("\n{group}:\n");
         let mut families: Vec<(&str, Vec<&Asset>)> = Vec::new();
-        for a in assets().iter().filter(|a| a.group == group) {
+        for &a in all.iter().filter(|a| a.group == group) {
             if a.family.is_empty() {
                 let marks = in_brackets(&marks(a));
                 out += &format!("- {} {}×{}×{}{marks}", a.kind, a.wide, a.long, a.tall);
@@ -398,7 +443,7 @@ pub struct Scenery {
 }
 
 /// The AI has to send them all, even the ones that old levels may be without.
-fn all_of_it(schema: &mut schemars::Schema) {
+pub(crate) fn all_of_it(schema: &mut schemars::Schema) {
     if let Some(all) = schema.get("properties").and_then(|p| p.as_object()) {
         let names: Vec<String> = all.keys().cloned().collect();
         schema.insert("required".into(), names.into());
@@ -436,7 +481,7 @@ pub struct Thing {
     pub direction: f64,
 }
 
-/// What the level maker sends.
+/// A whole level that's ready to use.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Plan {
     /// What the child reads: one or two short sentences.
@@ -446,6 +491,168 @@ pub struct Plan {
     pub things: Vec<Thing>,
     /// Names of things the child asked not to have in this level.
     pub left_out: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum List {
+    Land,
+    Surfaces,
+    Water,
+    Pieces,
+    Scenery,
+    Objects,
+    Custom,
+}
+
+/// One thing in one of the level's lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Which {
+    pub list: List,
+    /// Its `n`.
+    pub n: usize,
+}
+
+/// What the level maker sends: a new level, or only what's different.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Edits {
+    /// What the child reads: one or two short sentences.
+    pub say: String,
+    /// True for a new level. Then everything there was is gone.
+    pub start_again: bool,
+    /// What to take out, by the numbers it has now. Changing something is
+    /// taking it out and adding it again.
+    pub take_out: Vec<Which>,
+    /// "" to leave it as it is.
+    pub sky: String,
+    /// "" to leave it as it is.
+    pub ground: String,
+    /// The rest is added to what's left.
+    pub land: Vec<Land>,
+    pub surfaces: Vec<Surface>,
+    pub water: Vec<Water>,
+    pub pieces: Vec<Piece>,
+    pub scenery: Vec<Scenery>,
+    pub objects: Vec<Object>,
+    pub custom: Vec<Custom>,
+    /// The child's things that move. Every place of each one that's here is
+    /// new, and the ones that aren't here stay where they are.
+    pub things: Vec<Thing>,
+    /// Names of things the child asked not to have in this level.
+    pub left_out: Vec<String>,
+}
+
+impl From<Plan> for Edits {
+    fn from(p: Plan) -> Edits {
+        let l = p.level;
+        Edits {
+            say: p.say,
+            start_again: true,
+            take_out: vec![],
+            sky: l.sky,
+            ground: l.ground,
+            land: l.land,
+            surfaces: l.surfaces,
+            water: l.water,
+            pieces: l.pieces,
+            scenery: l.scenery,
+            objects: l.objects,
+            custom: l.custom,
+            things: p.things,
+            left_out: p.left_out,
+        }
+    }
+}
+
+impl Edits {
+    /// The whole level, with these made to `now`. There's nothing to change
+    /// when they start again.
+    pub fn apply(self, now: Option<&Plan>) -> Rule<Plan> {
+        fn mix<T: Clone>(
+            old: &[T],
+            new: Vec<T>,
+            list: List,
+            name: &str,
+            out: &[Which],
+        ) -> Rule<Vec<T>> {
+            let gone: BTreeSet<usize> =
+                out.iter().filter(|w| w.list == list).map(|w| w.n).collect();
+            if let Some(n) = gone.iter().find(|n| **n >= old.len()) {
+                return no(format!("There's no number {n} in {name} to take out."));
+            }
+            let kept = old.iter().enumerate().filter(|(n, _)| !gone.contains(n));
+            Ok(kept.map(|(_, t)| t.clone()).chain(new).collect())
+        }
+        let empty = Plan {
+            say: String::new(),
+            level: Level {
+                sky: String::new(),
+                ground: String::new(),
+                land: vec![],
+                surfaces: vec![],
+                water: vec![],
+                pieces: vec![],
+                scenery: vec![],
+                objects: vec![],
+                custom: vec![],
+            },
+            things: vec![],
+            left_out: vec![],
+        };
+        let now = now.filter(|_| !self.start_again).unwrap_or(&empty);
+        let (l, out) = (&now.level, self.take_out);
+        let or = |new: String, old: &String| if new.is_empty() { old.clone() } else { new };
+        let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+        let moved = |name: &str| self.things.iter().any(|t| same(&t.name, name));
+        let gone = |name: &str| self.left_out.iter().any(|n| same(n, name));
+        let stay = now
+            .things
+            .iter()
+            .filter(|t| !moved(&t.name) && !gone(&t.name));
+        let left = now.left_out.iter().filter(|n| !moved(n) && !gone(n));
+        Ok(Plan {
+            say: self.say,
+            level: Level {
+                sky: or(self.sky, &l.sky),
+                ground: or(self.ground, &l.ground),
+                land: mix(&l.land, self.land, List::Land, "land", &out)?,
+                surfaces: mix(&l.surfaces, self.surfaces, List::Surfaces, "surfaces", &out)?,
+                water: mix(&l.water, self.water, List::Water, "water", &out)?,
+                pieces: mix(&l.pieces, self.pieces, List::Pieces, "pieces", &out)?,
+                scenery: mix(&l.scenery, self.scenery, List::Scenery, "scenery", &out)?,
+                objects: mix(&l.objects, self.objects, List::Objects, "objects", &out)?,
+                custom: mix(&l.custom, self.custom, List::Custom, "custom", &out)?,
+            },
+            things: stay.cloned().chain(self.things.iter().cloned()).collect(),
+            left_out: left.cloned().chain(self.left_out.iter().cloned()).collect(),
+        })
+    }
+}
+
+impl Level {
+    /// The level as whoever changes it reads it: each thing on a line of its
+    /// own, with the number that `take_out` uses.
+    pub fn numbered(&self) -> String {
+        fn lines<T: Serialize>(name: &str, all: &[T]) -> String {
+            let mut out = String::new();
+            for (n, t) in all.iter().enumerate() {
+                let t = serde_json::to_string(t).unwrap_or_default();
+                out += &format!("{name} n {n}: {t}\n");
+            }
+            out
+        }
+        [
+            format!("sky {}, ground {}\n", self.sky, self.ground),
+            lines("land", &self.land),
+            lines("surfaces", &self.surfaces),
+            lines("water", &self.water),
+            lines("pieces", &self.pieces),
+            lines("scenery", &self.scenery),
+            lines("objects", &self.objects),
+            lines("custom", &self.custom),
+        ]
+        .concat()
+    }
 }
 
 /// How the level and the things were, so it can be put back.

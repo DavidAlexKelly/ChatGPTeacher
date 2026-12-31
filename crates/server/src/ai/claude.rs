@@ -44,6 +44,54 @@ struct PickOut {
     kits: Vec<String>,
 }
 #[derive(Deserialize, JsonSchema)]
+struct GlanceOut {
+    /// Kinds from the library, and names of whole families. The most fitting first.
+    kinds: Vec<String>,
+    /// What they asked for that the library hasn't got, a few words each.
+    missing: Vec<String>,
+    /// Whether `changes` is all of what they asked for, and you're sure of it.
+    done: bool,
+    /// Only used when `done` is true. Otherwise leave everything in it empty.
+    changes: Edits,
+}
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Now {
+    Same,
+    Yes,
+    No,
+}
+impl Now {
+    fn changed(&self) -> Option<bool> {
+        match self {
+            Now::Same => None,
+            Now::Yes => Some(true),
+            Now::No => Some(false),
+        }
+    }
+}
+#[derive(Deserialize, JsonSchema)]
+struct Dye {
+    /// One of the names in `colours`.
+    name: String,
+    /// Such as #3a86ff.
+    colour: String,
+}
+#[derive(Deserialize, JsonSchema)]
+struct TweakOut {
+    /// Whether this is all of what they asked for, and you're sure of it.
+    done: bool,
+    /// What it looks like now, in a few words. "" when it's still right.
+    summary: String,
+    /// Only the ones that change.
+    colours: Vec<Dye>,
+    solid: Now,
+    falls: Now,
+    new_touch: bool,
+    /// All of its boxes, when `new_touch` is true. None means all of its size.
+    touch: Vec<Touch>,
+}
+#[derive(Deserialize, JsonSchema)]
 struct ConcernOut {
     concern: bool,
     /// Empty when there is no concern.
@@ -170,7 +218,12 @@ impl Claude {
         Ok(reply.text())
     }
 
-    async fn small_json<T>(&self, system: &str, input: String, m: &Meter) -> AiResult<T>
+    async fn small_json<T>(
+        &self,
+        system: impl Into<ga::MessageCreateSystem>,
+        input: String,
+        m: &Meter,
+    ) -> AiResult<T>
     where
         T: DeserializeOwned + JsonSchema + Send + 'static,
     {
@@ -207,6 +260,13 @@ impl Claude {
 fn kept(text: String) -> BetaTextBlockParam {
     BetaTextBlockParam::new(text).cache_control(BetaCacheControl::from(
         BetaCacheControlEphemeral::new().ttl(BetaCacheControlEphemeralTtl::OneHour),
+    ))
+}
+
+/// The same, for the small model.
+fn kept_small(text: String) -> ga::TextBlockParam {
+    ga::TextBlockParam::new(text).cache_control(ga::CacheControl::from(
+        ga::CacheControlEphemeral::new().ttl(ga::CacheControlEphemeralTtl::OneHour),
     ))
 }
 
@@ -302,6 +362,17 @@ fn part_request(job: &PartJob) -> String {
         }
         s.push_str("</problems>");
     }
+    // Must be the same as what they're really made to.
+    s.push_str(&format!(
+        "\n<edits_are_made_to>{}</edits_are_made_to>",
+        if job.edits().is_empty() {
+            "nothing yet, so send the whole part"
+        } else if job.edits() == job.current {
+            "the_part_now"
+        } else {
+            "your_last_try"
+        }
+    ));
     s
 }
 
@@ -392,26 +463,45 @@ fn level_request(job: &LevelJob) -> String {
             if a.ground { " A floor." } else { "" },
         ));
     }
+    let place = |name: &str, x: f64, y: f64, height: f64, direction: f64| {
+        format!(
+            "{}: x {x}, y {y}, height {height}, direction {direction}\n",
+            esc(name)
+        )
+    };
     s.push_str("</their_things>\n<things_now>\n");
     for (name, p) in &job.places {
-        s.push_str(&format!(
-            "{}: x {}, y {}, height {}, direction {}\n",
-            esc(name),
-            p.x,
-            p.y,
-            p.height,
-            p.direction
-        ));
+        s.push_str(&place(name, p.x, p.y, p.height, p.direction));
     }
     let now = job.level.as_ref().map_or_else(
         || "flat ground, with nothing on it".into(),
-        |l| serde_json::to_string(l).unwrap_or_default(),
+        |l| format!("\n{}", esc(&l.numbered())),
     );
     s.push_str(&format!(
         "</things_now>\n<level_now>{now}</level_now>\n<their_blocks>\n{}</their_blocks>\n<child_wants>{}</child_wants>",
         esc(&job.game),
         esc(&job.wanted)
     ));
+    if let Some(p) = job.picks.as_ref().filter(|p| !p.missing.is_empty()) {
+        s.push_str(&format!(
+            "\n<maybe_not_in_library>{}</maybe_not_in_library>",
+            esc(&p.missing.join(", "))
+        ));
+    }
+    if let Some(t) = &job.tried {
+        s.push_str(&format!(
+            "\n<your_last_try>\nsay: {}\n{}Their things:\n",
+            esc(&t.say),
+            esc(&t.level.numbered())
+        ));
+        for a in &t.things {
+            s.push_str(&place(&a.name, a.x, a.y, a.height, a.direction));
+        }
+        s.push_str(&format!(
+            "Left out: {}\n</your_last_try>",
+            esc(&t.left_out.join(", "))
+        ));
+    }
     s
 }
 
@@ -494,7 +584,7 @@ impl Model for Claude {
             .client
             .beta()
             .messages()
-            .parse::<Lesson>(self.big(system, messages, MAX_TOKENS))
+            .parse::<Lesson>(self.big(vec![kept(system)], messages, MAX_TOKENS))
             .await
             .map_err(failed)?;
         m.add(used(MAIN_MODEL, &reply.message.usage));
@@ -553,7 +643,7 @@ impl Model for Claude {
             crate::library::used_in(&job.html).join(", "),
             esc(&job.instructions)
         );
-        let out: PickOut = self.small_json(&system, input, m).await?;
+        let out: PickOut = self.small_json(system, input, m).await?;
         Ok(library.known(out.kits))
     }
 
@@ -632,12 +722,61 @@ impl Model for Claude {
         .await
     }
 
-    async fn level(&self, job: &LevelJob, rejected: Option<&str>, m: &Meter) -> AiResult<Plan> {
-        let system = vec![kept(format!(
-            "{}\n\n<library>{}</library>",
+    async fn glance(&self, job: &LevelJob, m: &Meter) -> AiResult<Glance> {
+        let system = vec![kept_small(format!(
+            "{}\n\n<level_guide>\n{}\n</level_guide>\n\n<library>{}</library>",
+            self.skills.text("level-picker"),
             self.skills.text("levels"),
             club_core::level::library()
         ))];
+        let out: GlanceOut = self.small_json(system, level_request(job), m).await?;
+        Ok(Glance {
+            picks: Picks {
+                kinds: out.kinds,
+                missing: out.missing,
+            },
+            edits: out.done.then_some(out.changes),
+        })
+    }
+
+    async fn tweak(&self, job: &PartJob, m: &Meter) -> AiResult<Option<Tweak>> {
+        let input = format!(
+            "<name>{}</name>\n<the_part_now>\n{}\n</the_part_now>\n<child_wants>{}</child_wants>",
+            esc(&job.name),
+            job.current,
+            esc(&job.change)
+        );
+        let out: TweakOut = self
+            .small_json(self.skills.text("tweaks"), input, m)
+            .await?;
+        Ok(out.done.then(|| Tweak {
+            summary: out.summary,
+            colours: out
+                .colours
+                .into_iter()
+                .map(|d| (d.name, d.colour))
+                .collect(),
+            solid: out.solid.changed(),
+            falls: out.falls.changed(),
+            touch: out.new_touch.then_some(out.touch),
+        }))
+    }
+
+    async fn level(&self, job: &LevelJob, rejected: Option<&str>, m: &Meter) -> AiResult<Edits> {
+        let guide = kept(self.skills.text("levels").to_string());
+        let picked = job
+            .picks
+            .as_ref()
+            .and_then(|p| club_core::level::picked(&p.kinds, job.level.as_ref()));
+        // The whole library is the same for everyone. What's picked never is.
+        let library = match picked {
+            Some(some) => BetaTextBlockParam::new(format!("<library>{some}</library>")),
+            None => kept(format!(
+                "<library>{}</library>",
+                club_core::level::library()
+            )),
+        };
+        let system = vec![guide, library];
         let input = level_request(job) + &turned_down(rejected);
         self.big_json(system, input, MAX_LEVEL_TOKENS, m).await
     }

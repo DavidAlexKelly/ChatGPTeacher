@@ -11,7 +11,7 @@ use club_core::course::{
     Block, BlockKind, Choice, CodeLine, Course, MemoryKind, NewMemory, PlanStep, QuestionType,
     RIGHT_NEEDED, StepState,
 };
-use club_core::maker::{Help, Kit, New, Order, Touch, View};
+use club_core::maker::{Help, Kit, New, Order, View};
 use std::time::Duration;
 
 const GAME: &str = include_str!("demo.html");
@@ -607,9 +607,11 @@ impl Model for Demo {
         self.pause(600 * job.name.len() as u64).await;
         Ok(demo_part(job))
     }
-    async fn level(&self, job: &LevelJob, _: Option<&str>, _: &Meter) -> AiResult<Plan> {
+    async fn level(&self, job: &LevelJob, _: Option<&str>, _: &Meter) -> AiResult<Edits> {
         self.pause(1500).await;
-        demo_level(job).map_err(|e| AiError(e.to_string()))
+        demo_level(job)
+            .map(Edits::from)
+            .map_err(|e| AiError(e.to_string()))
     }
     async fn blocks(&self, job: &BlocksJob, _: Option<&str>, _: &Meter) -> AiResult<Toolkit> {
         self.pause(900).await;

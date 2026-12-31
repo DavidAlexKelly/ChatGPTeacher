@@ -1,9 +1,13 @@
 mod common;
 use club_core::{
+    level::{Edits, List, Plan, Which},
     maker::{Help, Kit, New, Order},
     tools::Toolkit,
 };
-use club_server::{kits, maker};
+use club_server::{
+    ai::{Glance, Picks, Tweak},
+    kits, maker,
+};
 use common::{Club, Fake};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
@@ -1002,7 +1006,7 @@ async fn a_level_is_laid_out_from_words_with_their_own_things() {
     let mut bad: club_core::level::Plan =
         serde_json::from_str(include_str!("../src/kits/levels/side.json")).unwrap();
     bad.things.clear();
-    f.0.lock().unwrap().plans = vec![bad.clone()];
+    f.0.lock().unwrap().plans = vec![bad.clone().into()];
     c.k(
         "/maker/level",
         json!({"make": m["id"], "text": "make it longer"}),
@@ -1020,10 +1024,13 @@ async fn a_level_is_laid_out_from_words_with_their_own_things() {
                 .unwrap()
                 .contains("is missing from things")
         );
-        assert!(s.laid.last().unwrap().level.is_some());
+        let last = s.laid.last().unwrap();
+        assert!(last.level.is_some());
+        // It sees what it did, so it needn't do it all again.
+        assert!(last.tried.as_ref().is_some_and(|t| t.things.is_empty()));
     }
     // Three bad ones and it says so.
-    f.0.lock().unwrap().plans = vec![bad.clone(), bad.clone(), bad];
+    f.0.lock().unwrap().plans = vec![bad.clone().into(), bad.clone().into(), bad.into()];
     c.k(
         "/maker/level",
         json!({"make": m["id"], "text": "with a tunnel"}),
@@ -1068,4 +1075,191 @@ async fn the_helper_can_order_a_level_or_a_look() {
     ask(&c, &m, "make my kart green", json!({})).await;
     let m = all_pass(&c).await;
     assert_eq!(part(&m, "Kart")["undo"], true);
+}
+
+/// Changes to a level or a plan, all empty.
+fn changes() -> Edits {
+    let mut e: Edits = plan_of("side").into();
+    e.start_again = false;
+    e.say = "There you go.".into();
+    (e.sky, e.ground) = (String::new(), String::new());
+    e.land.clear();
+    e.surfaces.clear();
+    e.water.clear();
+    e.pieces.clear();
+    e.scenery.clear();
+    e.objects.clear();
+    e.custom.clear();
+    e.things.clear();
+    e
+}
+fn plan_of(view: &str) -> Plan {
+    assert_eq!(view, "side");
+    serde_json::from_str(include_str!("../src/kits/levels/side.json")).unwrap()
+}
+
+#[tokio::test]
+async fn small_changes_to_a_level_skip_the_large_model() {
+    let (c, f) = club().await;
+    let m = ready(&c, "jumper").await;
+    let ask = async |text: &str| {
+        let make = c.state().await["make"]["id"].clone();
+        c.k("/maker/level", json!({"make": make, "text": text}))
+            .await;
+        until(&c, "a level", |m| {
+            m["level"]["text"] == text && m["level"]["status"] != "waiting"
+        })
+        .await
+    };
+    let picks = Picks {
+        kinds: vec!["windmill".into()],
+        missing: vec!["a sandwich with legs".into()],
+    };
+    // Nothing's there yet, so the large model does it, with what was picked.
+    f.set(|s| {
+        s.glances = vec![Glance {
+            picks: picks.clone(),
+            edits: Some(changes()),
+        }]
+    });
+    let m1 = ask("a run past a windmill").await;
+    assert_eq!(f.get(|s| s.laid.len()), 1);
+    assert_eq!(f.get(|s| s.laid[0].picks.clone()), Some(picks.clone()));
+    let l = m1["level"].clone();
+    let (s, _) = save(&c, &m, json!({"board": [], "places": l["places"], "level": l["level"], "levelled": l["id"], "before": {"level": null, "places": []}})).await;
+    assert_eq!(s, 200);
+
+    // Night is one colour. Everything else stays where it was.
+    let night = Glance {
+        picks: picks.clone(),
+        edits: Some(Edits {
+            sky: "#101830".into(),
+            ..changes()
+        }),
+    };
+    f.set(|s| s.glances = vec![night.clone()]);
+    let m2 = ask("make it night").await;
+    assert_eq!(f.get(|s| s.laid.len()), 1, "the large model wasn't asked");
+    let mut want = l["level"].clone();
+    want["sky"] = json!("#101830");
+    assert_eq!(m2["level"]["level"], want);
+    let spots = |l: &Value| {
+        let all = l["places"].as_array().unwrap().iter();
+        all.map(|p| (p["part"].clone(), p["x"].clone(), p["y"].clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(spots(&m2["level"]), spots(&l));
+
+    // When what it did is no good, does nothing, starts again or is turned
+    // down, the large model gets the level as it was.
+    let bad = [
+        Edits {
+            sky: "dark".into(),
+            ..changes()
+        },
+        changes(),
+        plan_of("side").into(),
+        night.edits.clone().unwrap(),
+    ];
+    for (n, edits) in bad.into_iter().enumerate() {
+        f.set(|s| {
+            s.reject = usize::from(n == 3);
+            s.glances = vec![Glance {
+                picks: picks.clone(),
+                edits: Some(edits),
+            }];
+        });
+        let m = ask(&format!("darker {n}")).await;
+        assert_eq!(m["level"]["status"], "ready", "{n}");
+        assert_eq!(f.get(|s| s.laid.len()), 2 + n);
+        assert!(f.get(|s| s.laid.last().unwrap().tried.is_none()), "{n}");
+    }
+
+    // The large model only sends what's different as well, and mends its own
+    // last try.
+    let short = Edits {
+        left_out: vec!["Nobody".into()],
+        ground: "#222222".into(),
+        take_out: vec![Which {
+            list: List::Objects,
+            n: 999,
+        }],
+        ..changes()
+    };
+    let stray = Edits {
+        ground: "#222222".into(),
+        objects: vec![
+            serde_json::from_value(
+                json!({"kind": "no_such", "x": 0, "y": 0, "height": 0, "direction": 0, "wide": 0,
+            "long": 0, "tall": 0, "size": 1, "colour": "", "trim": "", "style": "", "solid": false,
+            "repeat": {"times": 1, "x": 0, "y": 0, "height": 0}}),
+            )
+            .unwrap(),
+        ],
+        ..changes()
+    };
+    let there = l["level"]["objects"].as_array().unwrap().len();
+    let mend = Edits {
+        take_out: vec![Which {
+            list: List::Objects,
+            n: there,
+        }],
+        ..changes()
+    };
+    f.set(|s| s.plans = vec![short, stray, mend]);
+    let m = ask("muddy").await;
+    let mut want = l["level"].clone();
+    want["ground"] = json!("#222222");
+    assert_eq!(m["level"]["level"], want);
+}
+
+#[tokio::test]
+async fn another_colour_skips_the_large_model_and_other_looks_are_edits() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    let kart = part(&m, "Kart").clone();
+    let colours = kart["about"]["colours"].as_object().unwrap();
+    let name = colours.keys().next().unwrap().clone();
+    let asked = f.get(|s| s.parts.len());
+    let change = async |text: &str| {
+        c.k(
+            &format!("/maker/change/{}", kart["id"]),
+            json!({"text": text}),
+        )
+        .await;
+        let m = all_pass(&c).await;
+        part(&m, "Kart")["about"].clone()
+    };
+    let blue = |name: &str| Tweak {
+        colours: [(name.to_string(), "#3a86ff".to_string())].into(),
+        solid: Some(false),
+        ..Tweak::default()
+    };
+    f.set(|s| s.tweaks = vec![blue(&name)]);
+    let about = change("make it blue and let me through it").await;
+    assert_eq!(
+        f.get(|s| s.parts.len()),
+        asked,
+        "the large model wasn't asked"
+    );
+    let mut want = kart["about"].clone();
+    want["colours"][&name] = json!("#3a86ff");
+    want["solid"] = json!(false);
+    assert_eq!(about, want);
+
+    // A colour it hasn't got is for the large model, which sends an edit. One
+    // that doesn't fit is asked for again.
+    f.set(|s| {
+        s.tweaks = vec![blue("no such colour")];
+        s.files = vec![
+            "<edit><old>not there at all</old><new></new></edit>".into(),
+            "<edit><old>\"#3a86ff\"</old><new>\"#00ff88\"</new></edit>".into(),
+        ];
+    });
+    let about = change("a green stripe").await;
+    assert_eq!(f.get(|s| s.parts.len()), asked + 2);
+    let job = f.get(|s| s.parts.last().unwrap().clone());
+    assert!(job.errors[0].contains("exactly once"), "{:?}", job.errors);
+    want["colours"][&name] = json!("#00ff88");
+    assert_eq!(about, want);
 }

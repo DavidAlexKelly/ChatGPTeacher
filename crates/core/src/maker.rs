@@ -222,7 +222,8 @@ pub struct Size {
 }
 
 /// A box that counts as touching a part, from the middle of its feet.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = crate::level::all_of_it)]
 pub struct Touch {
     #[serde(default)]
     pub x: f64,
@@ -572,6 +573,12 @@ fn section<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let from = text.find(&open)? + open.len();
     let to = text.rfind(&close)?;
     (from <= to).then(|| text[from..to].trim())
+}
+
+/// A part as the part maker sends it.
+pub fn write_part(about: &About, code: &str) -> String {
+    let about = serde_json::to_string_pretty(about).unwrap_or_default();
+    format!("<about>\n{about}\n</about>\n<code>\n{code}\n</code>")
 }
 
 /// Reads what the part maker sent, or says what's wrong in words it can act on.

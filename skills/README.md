@@ -16,6 +16,8 @@ Each file tells one part of the AI how to behave, in plain English. Edit them fr
 | `parts.md` | Maker: makes one thing and its looks. Two finished ones are added to the end of it. Change the format only together with `app/kits/maker.js` and `crates/core/src/maker.rs` |
 | `blocks.md` | Maker: splits a feature a child describes into small, general blocks, and writes their code. The blocks written by hand in `crates/server/src/kits/blocks.json` are added to the end of it. What the code can use must match `app/kits/maker.js`, and the rules must match `crates/core/src/tools.rs` |
 | `levels.md` | Maker: lays out a level from what a child describes, using their own things. Change the format only together with `crates/core/src/level.rs` and `app/kits/maker-level.js`. The library of ready-made things is added to the end of it from `crates/core/src/assets.json` |
+| `level-picker.md` | Maker: goes over a level first with a small, cheap model. It chooses what the level maker sees of the library, and makes small changes by itself |
+| `tweaks.md` | Maker: changes a thing's colours, or what it bumps into, with the same small model. Everything else goes to `parts.md` |
 | `helper.md` | Maker: gives hints, and orders new things |
 | `maker-checker.md` | Maker: checks things, code and hints before the child sees them |
 | `safety.md` | Screens what the child writes |

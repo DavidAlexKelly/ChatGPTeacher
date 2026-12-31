@@ -112,7 +112,13 @@ Neither of these ever does the child's job. A look can't bring a move, and nothi
 - **What the library hasn't got,** the AI builds itself in the level's `custom`, out of the same shapes. It's drawn and bumped into like the rest.
 - To add to the library, add a row to a family in `maker-nature.js`, `maker-places.js`, `maker-rides.js`, `maker-things.js` or `maker-life.js`, or write another `add(...)` in `maker-assets.js`. Then run `UPDATE=1 node --test test/assets.test.mjs` in `app`. That writes `crates/core/src/assets.json` again, which the server checks levels against and shows to the AI. A name can't be taken away or changed, as saved levels use it.
 - The library is a file of its own, which a game only loads when its level has something from it. The engine is loaded by every game, so keep `maker-assets.js` out of it: `maker-level.js` fetches it.
-- The whole list is sent with each level, and kept ready for an hour. `library()` in `level.rs` writes it as briefly as it can, with one line for each family, and a test says so if it grows past 62,000 letters.
+- **A small, cheap model looks at each level first** (`skills/level-picker.md`), with the whole list.
+  - It picks the kinds that suit, and the large model sees only those, the basics (`BASICS` in `level.rs`) and whatever the level has already. It also notes what the library doesn't seem to have. The large model decides what's ready-made and what's custom.
+  - If they want something small and clear, such as "make it night", it makes the change itself. That's checked like any other level. If it's no good, or it isn't sure, the large model does it from the level as it was.
+  - If it fails, the large model gets the whole list.
+- **Changes are sent as changes.** `Edits` in `level.rs` has what to take out, by number, and what to add. The server puts the whole level together again. When a try is turned down, the next one is changes to that try.
+- **A thing's looks work the same way.** The small model can change its `colours`, `solid`, `falls` and `touch` (`skills/tweaks.md`), and never its code. Anything else goes to the large one, which sends edits to the text of the thing.
+- The list is kept ready for an hour. `library()` in `level.rs` writes it as briefly as it can, with one line for each family, and a test says so if it grows past 62,000 letters.
 - A slope that rises more than 1.6 for each step along is a wall. Steps up to 0.35 can be walked up.
 - It goes in once, when the child isn't playing. The level before is kept, with where everything was.
 - After that everything can be dragged as always. The land and scenery only change by describing.
