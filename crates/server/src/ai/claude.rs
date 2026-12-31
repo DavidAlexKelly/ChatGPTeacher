@@ -633,7 +633,11 @@ impl Model for Claude {
     }
 
     async fn level(&self, job: &LevelJob, rejected: Option<&str>, m: &Meter) -> AiResult<Plan> {
-        let system = vec![kept(self.skills.text("levels").to_string())];
+        let system = vec![kept(format!(
+            "{}\n\n<library>{}</library>",
+            self.skills.text("levels"),
+            club_core::level::library()
+        ))];
         let input = level_request(job) + &turned_down(rejected);
         self.big_json(system, input, MAX_LEVEL_TOKENS, m).await
     }

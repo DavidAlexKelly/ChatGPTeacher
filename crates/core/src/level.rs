@@ -6,7 +6,7 @@
 use crate::maker::{FARTHEST, MAX_PLACES, Place, Rule, View, is_colour, no};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 const MOST_LAND: usize = 40;
 const MOST_SURFACES: usize = 40;
@@ -14,6 +14,11 @@ const MOST_WATER: usize = 20;
 /// With every repeat counted.
 const MOST_PIECES: usize = 300;
 const MOST_SCENERY: usize = 400;
+const MOST_OBJECTS: usize = 200;
+const MOST_CUSTOM: usize = 12;
+const MOST_CUSTOM_SHAPES: usize = 40;
+/// Every little shape of every object and bit of scenery. More would be slow.
+const MOST_SHAPES: usize = 9000;
 const HIGHEST: f64 = 60.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -138,38 +143,153 @@ pub struct Piece {
     pub repeat: Repeat,
 }
 
-/// The same list as `SCENERY` in app/kits/maker-level.js.
+/// A kind of thing our library makes. The functions are in
+/// app/kits/maker-assets.js, and so is how to write the list again.
+#[derive(Debug, Deserialize)]
+pub struct Asset {
+    pub kind: String,
+    pub group: String,
+    pub says: String,
+    pub wide: f64,
+    pub long: f64,
+    pub tall: f64,
+    pub styles: Vec<String>,
+    pub solid: bool,
+    /// Whether it builds itself to the size asked for, and isn't only stretched.
+    pub fits: bool,
+    pub sky: bool,
+    pub away: bool,
+    pub along: bool,
+    pub shapes: usize,
+}
+
+static ASSETS: LazyLock<Vec<Asset>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("assets.json")).expect("assets.json is made by a test")
+});
+
+pub fn assets() -> &'static [Asset] {
+    &ASSETS
+}
+
+/// The library as the level maker reads it: a line for each kind.
+pub fn library() -> String {
+    let mut out = String::new();
+    let mut group = "";
+    for a in assets() {
+        if a.group != group {
+            group = &a.group;
+            out += &format!("\n{group}:\n");
+        }
+        out += &format!("- {} {}×{}×{}", a.kind, a.wide, a.long, a.tall);
+        let marks: Vec<_> = [
+            (a.fits, "fits"),
+            (a.along, "along"),
+            (a.sky, "sky"),
+            (a.away && !a.sky, "far"),
+            (!a.solid && !a.sky && !a.away, "soft"),
+        ]
+        .iter()
+        .filter_map(|(is, mark)| is.then_some(*mark))
+        .collect();
+        if !marks.is_empty() {
+            out += &format!(" [{}]", marks.join(", "));
+        }
+        out += &format!(": {}.", a.says);
+        if !a.styles.is_empty() {
+            out += &format!(" Styles: {}.", a.styles.join(", "));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// One thing from the library, or from `custom`, in an exact spot.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Object {
+    /// A kind from the library, or the name of one in `custom`.
+    pub kind: String,
+    pub x: f64,
+    /// In a side view, how high its bottom is.
+    pub y: f64,
+    /// How far its bottom is above the land there. 0 in a side view.
+    pub height: f64,
+    /// Where its front faces. 180 is towards you.
+    pub direction: f64,
+    /// 0 for its usual one, and the same for long and tall.
+    pub wide: f64,
+    pub long: f64,
+    pub tall: f64,
+    /// How many times as big, all over. 1 is usual.
+    pub size: f64,
+    /// Its main colour, or "" for its usual one.
+    pub colour: String,
+    /// Its second colour, or "" for its usual one.
+    pub trim: String,
+    /// One of its styles, or "" for the first.
+    pub style: String,
+    /// Whether things bump into it and stand on it.
+    pub solid: bool,
+    pub repeat: Repeat,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub enum SceneryKind {
-    Tree,
-    Pine,
-    Palm,
-    Bush,
-    Rock,
-    Flower,
-    Grass,
-    Mushroom,
-    Cactus,
-    Crystal,
-    Lamp,
-    House,
-    Tower,
-    Fence,
-    Crate,
-    Barrel,
-    Candy,
-    Coral,
-    Planet,
-    Star,
-    Cloud,
-    Mountain,
+pub enum CustomShape {
+    Box,
+    Ball,
+    Cone,
+    /// Round, standing up.
+    Post,
+    Pyramid,
+    /// Like a tent. Its ridge goes from front to back.
+    Roof,
+    /// A slope that goes up towards the front.
+    Wedge,
+    /// Half a ball, flat side down.
+    Dome,
+    /// Standing up, to be seen through from the front. `long` is how thick.
+    Ring,
+}
+
+/// One shape of something that isn't in the library.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Bit {
+    pub shape: CustomShape,
+    /// Right of the middle.
+    pub x: f64,
+    /// In front of the middle.
+    pub y: f64,
+    /// How high the middle of its bottom is.
+    pub height: f64,
+    pub wide: f64,
+    pub long: f64,
+    pub tall: f64,
+    /// Degrees round, seen from above.
+    pub turn: f64,
+    /// Degrees tipped forwards.
+    pub lean: f64,
+    /// Degrees tipped to the right.
+    pub roll: f64,
+    pub colour: String,
+    pub glow: bool,
+    /// Whether this shape can be bumped into. When none are, a solid one is a
+    /// box round all of it.
+    pub solid: bool,
+}
+
+/// Something the library doesn't have, made for this level.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Custom {
+    /// What `objects` and `scenery` call it.
+    pub name: String,
+    pub shapes: Vec<Bit>,
 }
 
 /// One kind of scenery, scattered over an area.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Scenery {
-    pub kind: SceneryKind,
+    /// A kind from the library, or the name of one in `custom`.
+    pub kind: String,
     /// The middle of the area.
     pub x: f64,
     /// The middle of the area. In a side view, how high they are.
@@ -180,14 +300,23 @@ pub struct Scenery {
     pub many: u32,
     /// 1 is its usual size.
     pub size: f64,
-    /// Its main colour.
+    /// Its main colour, or "" for its usual one.
     pub colour: String,
     /// Whether things bump into it. Never in a side view.
     pub solid: bool,
 }
 
+/// The AI has to send them all, even the ones that old levels may be without.
+fn all_of_it(schema: &mut schemars::Schema) {
+    if let Some(all) = schema.get("properties").and_then(|p| p.as_object()) {
+        let names: Vec<String> = all.keys().cloned().collect();
+        schema.insert("required".into(), names.into());
+    }
+}
+
 /// Everything about a level except where the child's things are.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[schemars(transform = all_of_it)]
 pub struct Level {
     pub sky: String,
     pub ground: String,
@@ -196,6 +325,11 @@ pub struct Level {
     pub water: Vec<Water>,
     pub pieces: Vec<Piece>,
     pub scenery: Vec<Scenery>,
+    // Levels from before the library have none of these.
+    #[serde(default)]
+    pub objects: Vec<Object>,
+    #[serde(default)]
+    pub custom: Vec<Custom>,
 }
 
 /// One of the child's own things, and where it starts.
@@ -246,6 +380,14 @@ fn colour(what: &str, c: &str) -> Rule {
     }
     no(format!("The colour of {what} must be like #69b862."))
 }
+/// "" is whatever's usual.
+fn usual_or_colour(what: &str, c: &str) -> Rule {
+    if c.is_empty() {
+        Ok(())
+    } else {
+        colour(what, c)
+    }
+}
 fn at_most(what: &str, n: usize, most: usize) -> Rule {
     if n <= most {
         return Ok(());
@@ -254,6 +396,41 @@ fn at_most(what: &str, n: usize, most: usize) -> Rule {
 }
 
 impl Level {
+    /// Puts right small slips in names, such as "Oak Trees" for a "tree" or a
+    /// style there isn't, which aren't worth asking for the whole level again.
+    pub fn tidy(&mut self) {
+        let own: Vec<String> = self.custom.iter().map(|c| c.name.clone()).collect();
+        let kinds = self.objects.iter_mut().map(|o| &mut o.kind);
+        for kind in kinds.chain(self.scenery.iter_mut().map(|s| &mut s.kind)) {
+            let there = |k: &str| assets().iter().any(|a| a.kind == k);
+            if own.contains(kind) || there(kind) {
+                continue;
+            }
+            let plain = kind.trim().to_lowercase().replace([' ', '-'], "_");
+            let words: Vec<&str> = plain.split('_').collect();
+            // The last words say what it is: an oak_tree is a tree.
+            let tries = (0..words.len()).map(|n| words[n..].join("_"));
+            let one = |k: String| {
+                [k.strip_suffix('s'), k.strip_suffix("es"), Some(k.as_str())]
+                    .into_iter()
+                    .flatten()
+                    .find(|k| there(k))
+                    .map(String::from)
+            };
+            if let Some(k) = tries.filter_map(one).next() {
+                *kind = k;
+            }
+        }
+        for o in &mut self.objects {
+            let known = assets()
+                .iter()
+                .any(|a| a.kind == o.kind && a.styles.contains(&o.style));
+            if !known {
+                o.style.clear();
+            }
+        }
+    }
+
     pub fn check(&self) -> Rule {
         const WIDEST: f64 = 2.0 * FARTHEST;
         colour("the sky", &self.sky)?;
@@ -311,6 +488,8 @@ impl Level {
             colour("a piece", &p.colour)?;
         }
         at_most("pieces, with their repeats counted,", pieces, MOST_PIECES)?;
+        self.check_custom()?;
+        let mut shapes = 0;
         let mut many = 0;
         for s in &self.scenery {
             many += s.many as usize;
@@ -319,9 +498,128 @@ impl Level {
             within("How long some scenery is", s.long, 0.0, WIDEST)?;
             within("The size of some scenery", s.size, 0.1, 10.0)?;
             within("How many there are", f64::from(s.many), 1.0, 200.0)?;
-            colour("some scenery", &s.colour)?;
+            usual_or_colour("some scenery", &s.colour)?;
+            shapes += s.many as usize * self.shapes_in(&s.kind)?;
         }
-        at_most("bits of scenery", many, MOST_SCENERY)
+        at_most("bits of scenery", many, MOST_SCENERY)?;
+        let mut objects = 0;
+        for o in &self.objects {
+            let what = o.kind.as_str();
+            let each = self.shapes_in(what)?;
+            let times = o.repeat.times.max(1);
+            objects += times as usize;
+            shapes += times as usize * each;
+            let last = f64::from(times - 1);
+            somewhere(what, o.x, o.y)?;
+            somewhere(
+                &format!("the last copy of {what}"),
+                o.x + last * o.repeat.x,
+                o.y + last * o.repeat.y,
+            )?;
+            for h in [o.height, o.height + last * o.repeat.height] {
+                within(&format!("The height of {what}"), h, -HIGHEST, HIGHEST)?;
+            }
+            within(
+                &format!("The direction of {what}"),
+                o.direction,
+                -720.0,
+                720.0,
+            )?;
+            for (side, n) in [("wide", o.wide), ("long", o.long), ("tall", o.tall)] {
+                within(&format!("How {side} {what} is"), n, 0.0, WIDEST)?;
+            }
+            within(&format!("The size of {what}"), o.size, 0.1, 10.0)?;
+            usual_or_colour(what, &o.colour)?;
+            usual_or_colour(what, &o.trim)?;
+            let known = assets()
+                .iter()
+                .any(|a| a.kind == o.kind && a.styles.contains(&o.style));
+            if !o.style.is_empty() && !known {
+                return no(format!("{what} has no style {:?}.", o.style));
+            }
+        }
+        at_most(
+            "objects, with their repeats counted,",
+            objects,
+            MOST_OBJECTS,
+        )?;
+        at_most(
+            "little shapes in the objects and scenery",
+            shapes,
+            MOST_SHAPES,
+        )
+    }
+
+    fn check_custom(&self) -> Rule {
+        at_most("things in custom", self.custom.len(), MOST_CUSTOM)?;
+        let mut names = BTreeSet::new();
+        for c in &self.custom {
+            let name = c.name.as_str();
+            if name.trim().is_empty() || name.chars().count() > 40 {
+                return no("Each thing in custom needs a short name.");
+            }
+            if assets().iter().any(|a| a.kind == name) {
+                return no(format!(
+                    "{name:?} is already in the library. Use that, or give yours another name."
+                ));
+            }
+            if !names.insert(name) {
+                return no(format!("Two things in custom are called {name:?}."));
+            }
+            if c.shapes.is_empty() {
+                return no(format!("{name} needs some shapes."));
+            }
+            at_most(
+                &format!("shapes in {name}"),
+                c.shapes.len(),
+                MOST_CUSTOM_SHAPES,
+            )?;
+            for b in &c.shapes {
+                for (side, n) in [("x", b.x), ("y", b.y), ("height", b.height)] {
+                    within(
+                        &format!("The {side} of a shape in {name}"),
+                        n,
+                        -HIGHEST,
+                        HIGHEST,
+                    )?;
+                }
+                for (side, n) in [("wide", b.wide), ("long", b.long), ("tall", b.tall)] {
+                    within(
+                        &format!("How {side} a shape in {name} is"),
+                        n,
+                        0.01,
+                        2.0 * HIGHEST,
+                    )?;
+                }
+                for (side, n) in [("turn", b.turn), ("lean", b.lean), ("roll", b.roll)] {
+                    within(
+                        &format!("The {side} of a shape in {name}"),
+                        n,
+                        -720.0,
+                        720.0,
+                    )?;
+                }
+                colour(&format!("a shape in {name}"), &b.colour)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// How many shapes one of a kind has, if there is such a kind.
+    fn shapes_in(&self, kind: &str) -> Rule<usize> {
+        let library = assets().iter().find(|a| a.kind == kind).map(|a| a.shapes);
+        let own = || {
+            self.custom
+                .iter()
+                .find(|c| c.name == kind)
+                .map(|c| c.shapes.len())
+        };
+        match library.or_else(own) {
+            Some(n) => Ok(n),
+            None => no(format!(
+                "There's no {kind:?} in the library. Use a kind that's there, by its exact name, or build it in custom."
+            )),
+        }
     }
 
     /// What suits one view may do nothing in another.
@@ -369,6 +667,26 @@ impl Level {
             "bit of scenery",
             "bits of scenery",
         );
+        // What there is to walk to, by name.
+        let mut named: Vec<(&str, usize)> = vec![];
+        for o in &self.objects {
+            let times = o.repeat.times.max(1) as usize;
+            match named.iter_mut().find(|(k, _)| *k == o.kind) {
+                Some((_, n)) => *n += times,
+                None => named.push((&o.kind, times)),
+            }
+        }
+        for (kind, n) in named.iter().take(12) {
+            let kind = kind.replace('_', " ");
+            out.push(if *n == 1 {
+                kind
+            } else {
+                format!("{kind} ({n})")
+            });
+        }
+        if named.len() > 12 {
+            out.push("and more".into());
+        }
         if out.is_empty() {
             return "flat ground".into();
         }
@@ -396,7 +714,7 @@ impl Plan {
         for t in &self.things {
             if !owned.iter().any(|o| same(o.name, &t.name)) {
                 return no(format!(
-                    "The child has nothing called {:?}. Use only their own things, by their exact names. Anything else is a piece or scenery.",
+                    "The child has nothing called {:?}. Use only their own things, by their exact names. Anything else is an object, a piece or scenery.",
                     t.name
                 ));
             }

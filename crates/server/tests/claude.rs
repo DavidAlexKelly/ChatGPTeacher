@@ -387,7 +387,10 @@ async fn maker_requests_have_the_right_shape() {
     );
     let sent = api.last_request().json();
     strict(&sent["output_config"]["format"]["schema"]);
-    assert!(sent["system"].to_string().contains("# Making a level"));
+    let system = sent["system"].to_string();
+    assert!(system.contains("# Making a level"));
+    // The library comes with it, so that it only has to be named.
+    assert!(system.contains("- bridge 4×12×1.4 [fits, along]"));
     let asked = sent["messages"].to_string();
     for part in [
         "<view>3d</view>",

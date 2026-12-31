@@ -1679,9 +1679,10 @@ async fn lay_out(app: &App, kid: i64, id: i64) -> Api<()> {
         let mut why: Option<String> = None;
         for _ in 0..TRIES {
             let asked = app.model.level(&job, why.as_deref(), &m);
-            let Some(plan) = ask("level", LEVEL_TIMEOUT, asked).await else {
+            let Some(mut plan) = ask("level", LEVEL_TIMEOUT, asked).await else {
                 continue;
             };
+            plan.level.tidy();
             if let Err(e) = plan.check(job.view, &owned) {
                 tracing::info!("level {} needs another try: {e}", laid.id);
                 why = Some(e.0);

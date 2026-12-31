@@ -1,5 +1,5 @@
 use club_core::{
-    level::{Level, Owned, Plan},
+    level::{Level, Owned, Plan, assets, library},
     maker::{About, Play, View},
 };
 use serde_json::{Value, json};
@@ -172,4 +172,101 @@ fn a_part_can_have_its_own_shape_to_bump_into() {
     );
     assert!(old.same_moves(&more).is_err());
     assert!(more.same_moves(&more).is_ok());
+}
+
+/// A level with one of these objects, and this in `custom`.
+fn with(object: Value, custom: Value) -> Plan {
+    plan(|v| {
+        let mut o = json!({"kind": "bridge", "x": 0, "y": 0, "height": 0, "direction": 0, "wide": 0, "long": 0, "tall": 0, "size": 1,
+            "colour": "", "trim": "", "style": "", "solid": true, "repeat": {"times": 1, "x": 0, "y": 0, "height": 0}});
+        o.as_object_mut()
+            .unwrap()
+            .extend(object.as_object().unwrap().clone());
+        v["level"]["objects"] = json!([o]);
+        v["level"]["custom"] = custom.clone();
+    })
+}
+fn teapot(name: &str) -> Value {
+    json!([{"name": name, "shapes": [{"shape": "ball", "x": 0, "y": 0, "height": 0, "wide": 2, "long": 2, "tall": 2,
+        "turn": 0, "lean": 0, "roll": 0, "colour": "#3a86ff", "glow": false, "solid": false}]}])
+}
+
+#[test]
+fn the_library_is_there_to_choose_from() {
+    assert!(assets().len() > 200);
+    let told = library();
+    assert!(told.contains("- castle 18×18×9 [fits]: a whole castle"));
+    assert!(told.contains("Styles: wood, stone, rope, steel."));
+    // Each of them can be used, in each of its styles.
+    for a in assets() {
+        for style in a.styles.iter().map(String::as_str).chain([""]) {
+            with(json!({"kind": a.kind, "style": style}), json!([]))
+                .check(View::ThreeD, &owned())
+                .unwrap();
+        }
+    }
+    let p = with(
+        json!({"kind": "ferris_wheel", "repeat": {"times": 3, "x": 12, "y": 0, "height": 0}}),
+        json!([]),
+    );
+    assert!(p.level.tell().ends_with(", ferris wheel (3)"));
+}
+
+#[test]
+fn what_isnt_in_the_library_is_made_for_the_level() {
+    let good = with(json!({"kind": "teapot"}), teapot("teapot"));
+    good.check(View::ThreeD, &owned()).unwrap();
+    let bad = [
+        (json!({"kind": "teapot"}), json!([]), "build it in custom"),
+        (json!({}), teapot("bridge"), "already in the library"),
+        (
+            json!({}),
+            json!([{"name": "x", "shapes": []}]),
+            "needs some shapes",
+        ),
+        (json!({"style": "lego"}), json!([]), "no style"),
+        (json!({"colour": "red"}), json!([]), "colour of bridge"),
+        (json!({"size": 40}), json!([]), "size of bridge"),
+        (json!({"long": 900}), json!([]), "How long bridge"),
+        (
+            json!({"repeat": {"times": 201, "x": 0.1, "y": 0, "height": 0}}),
+            json!([]),
+            "201 objects",
+        ),
+        (
+            json!({"kind": "castle", "repeat": {"times": 90, "x": 1, "y": 0, "height": 0}}),
+            json!([]),
+            "little shapes",
+        ),
+    ];
+    for (object, custom, why) in bad {
+        let e = with(object, custom)
+            .check(View::ThreeD, &owned())
+            .unwrap_err()
+            .0;
+        assert!(e.contains(why), "{why}: {e}");
+    }
+}
+
+#[test]
+fn small_slips_in_a_name_are_put_right() {
+    for (said, meant) in [
+        ("Oak Trees", "tree"),
+        ("hot-air balloon", "hot_air_balloon"),
+        ("wooden_benches", "bench"),
+        ("Teapot", "Teapot"),
+        ("dragon", "dragon"),
+    ] {
+        let mut p = with(json!({"kind": said, "style": "odd"}), teapot("Teapot"));
+        p.level.tidy();
+        assert_eq!(p.level.objects[0].kind, meant);
+        assert_eq!(p.level.objects[0].style, "");
+    }
+}
+
+#[test]
+fn a_level_from_before_the_library_still_opens() {
+    // `plan` has no objects and no custom.
+    let l = plan(|_| {}).level;
+    assert!(l.objects.is_empty() && l.custom.is_empty());
 }

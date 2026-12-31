@@ -1,6 +1,7 @@
 // The lay of the land in a Maker game: hills, water, solid pieces and scenery.
 // It's made from the plain data in crates/core/src/level.rs, and nothing in it
 // ever does anything by itself. Every view uses the same shapes.
+import { FACES, LIBRARY, build, corners, shade } from 'kits/maker-assets'
 import { random } from 'kits/random'
 const RAD = Math.PI / 180
 const clamp = (n, a, b) => Math.min(b, Math.max(a, n))
@@ -9,45 +10,8 @@ const list = (v) => (Array.isArray(v) ? v : [])
 const turned = (x, y, deg) => { const [s, c] = [Math.sin(deg * RAD), Math.cos(deg * RAD)]; return [x * c + y * s, -x * s + y * c] }
 const FADE = 200 // How far past everything the land goes.
 
-/** A colour, lighter or darker. */
-function shade(colour, by) {
-  const n = parseInt(String(colour).slice(1), 16) || 0
-  return `#${[16, 8, 0].map((s) => Math.round(clamp(((n >> s) & 255) * by, 0, 255)).toString(16).padStart(2, '0')).join('')}`
-}
-
-// Each kind is a few simple shapes: [shape, across, up to its bottom, wide,
-// tall, colour]. A colour is one of its own, or how light its main one is.
-const [WOOD, DARK, WHITE] = ['#7a4e2d', '#3d405b', '#ffffff']
-export const SCENERY = {
-  tree: { wide: 0.6, tall: 3.2, of: [['post', 0, 0, 0.4, 1.5, WOOD], ['ball', -0.45, 1.1, 1.5, 1.4, 0.85], ['ball', 0.5, 1.2, 1.4, 1.3, 0.92], ['ball', 0, 1.6, 1.7, 1.6, 1]] },
-  pine: { wide: 0.6, tall: 3.8, of: [['post', 0, 0, 0.35, 0.8, WOOD], ['cone', 0, 0.6, 2, 1.7, 0.8], ['cone', 0, 1.5, 1.6, 1.4, 0.9], ['cone', 0, 2.3, 1.1, 1.3, 1]] },
-  palm: { wide: 0.4, tall: 3.6, of: [['post', 0, 0, 0.3, 3, '#a97142'], ['ball', -0.7, 2.8, 1.5, 0.4, 0.85], ['ball', 0.7, 2.8, 1.5, 0.4, 0.92], ['ball', 0, 3, 1.1, 0.5, 1], ['ball', 0.15, 2.65, 0.3, 0.3, '#6b4226']] },
-  bush: { wide: 1, tall: 0.8, of: [['ball', -0.35, 0, 0.8, 0.65, 0.85], ['ball', 0.35, 0, 0.8, 0.6, 0.92], ['ball', 0, 0.05, 0.9, 0.85, 1]] },
-  rock: { wide: 1.1, tall: 0.8, of: [['ball', 0, -0.2, 1.2, 1, 1], ['ball', 0.45, -0.15, 0.7, 0.6, 0.85]] },
-  flower: { wide: 0.3, tall: 0.6, of: [['post', 0, 0, 0.06, 0.45, '#4c956c'], ['ball', 0, 0.36, 0.36, 0.26, 1], ['ball', 0, 0.5, 0.15, 0.13, '#ffd166']] },
-  grass: { wide: 0.4, tall: 0.5, of: [['cone', -0.14, 0, 0.12, 0.38, 0.85], ['cone', 0, 0, 0.13, 0.52, 1], ['cone', 0.15, 0, 0.12, 0.34, 0.92]] },
-  mushroom: { wide: 0.6, tall: 1.1, of: [['post', 0, 0, 0.32, 0.65, '#f6ead7'], ['ball', 0, 0.5, 1.1, 0.62, 1], ['ball', -0.2, 0.92, 0.22, 0.16, WHITE], ['ball', 0.24, 0.86, 0.2, 0.16, WHITE]] },
-  cactus: { wide: 0.6, tall: 2, of: [['post', 0, 0, 0.5, 1.7, 1], ['ball', 0, 1.45, 0.5, 0.5, 1], ['post', -0.45, 0.7, 0.28, 0.7, 0.9], ['post', 0.45, 0.95, 0.28, 0.6, 0.9], ['box', 0, 0.78, 0.9, 0.24, 0.9]] },
-  crystal: { wide: 0.8, tall: 1.8, of: [['cone', 0, 0, 0.6, 1.8, 1], ['cone', -0.35, 0, 0.42, 1.1, 0.85], ['cone', 0.36, 0, 0.4, 0.9, 1.15]] },
-  lamp: { wide: 0.3, tall: 3.2, of: [['post', 0, 0, 0.36, 0.2, DARK], ['post', 0, 0, 0.13, 2.8, DARK], ['ball', 0, 2.65, 0.55, 0.55, 1]] },
-  house: { wide: 3, tall: 4, of: [['box', 0, 0, 3, 2.3, 1], ['cone', 0, 2.3, 4.4, 1.7, '#a4433b'], ['box', 0, 0, 0.7, 1.3, WOOD, 1.36], ['box', -0.95, 1, 0.6, 0.6, '#ffe8a3', 1.33], ['box', 0.95, 1, 0.6, 0.6, '#ffe8a3', 1.33]] },
-  tower: { wide: 2, tall: 7, of: [['post', 0, 0, 2, 5.2, 1], ['post', 0, 5, 2.4, 0.5, 0.85], ['cone', 0, 5.5, 2.6, 1.9, '#3a6ea5'], ['box', 0, 3.4, 0.5, 0.8, DARK, 0.85]] },
-  fence: { wide: 2, tall: 1, of: [['box', -0.8, 0, 0.16, 1, 1], ['box', 0, 0, 0.16, 1, 1], ['box', 0.8, 0, 0.16, 1, 1], ['box', 0, 0.3, 2, 0.14, 0.9], ['box', 0, 0.68, 2, 0.14, 0.9]] },
-  crate: { wide: 1.1, tall: 1.1, of: [['box', 0, 0, 1.1, 1.1, 1], ['box', 0, 0, 1.16, 0.14, 0.75], ['box', 0, 0.96, 1.16, 0.14, 0.75]] },
-  barrel: { wide: 0.9, tall: 1.2, of: [['post', 0, 0, 0.9, 1.2, 1], ['post', 0, 0.2, 0.96, 0.12, DARK], ['post', 0, 0.88, 0.96, 0.12, DARK]] },
-  candy: { wide: 0.5, tall: 2.4, of: [['post', 0, 0, 0.14, 1.6, WHITE], ['ball', 0, 1.3, 1.1, 1.1, 1], ['ball', 0, 1.55, 0.6, 0.6, 1.25, 0.3]] },
-  coral: { wide: 0.9, tall: 1.4, of: [['post', 0, 0, 0.24, 1.2, 1], ['post', -0.35, 0, 0.18, 0.8, 0.85], ['post', 0.36, 0, 0.18, 0.95, 0.92], ['ball', 0, 1.05, 0.36, 0.36, 1.1], ['ball', -0.35, 0.68, 0.3, 0.3, 1], ['ball', 0.36, 0.82, 0.3, 0.3, 1]] },
-  planet: { wide: 3, tall: 3, of: [['ball', 0, 0, 3, 3, 1], ['ball', 0, 1.35, 4.8, 0.26, 1.25]] },
-  star: { wide: 0.5, tall: 0.5, of: [['ball', 0, 0, 0.5, 0.5, 1]] },
-  cloud: { wide: 4, tall: 1.5, of: [['ball', -1.1, 0, 2, 1.1, 0.96], ['ball', 1.1, 0, 2, 1, 0.96], ['ball', 0, 0.1, 2.4, 1.6, 1]] },
-  mountain: { wide: 14, tall: 11, of: [['cone', 0, -0.5, 16, 11, 1], ['cone', -6, -0.5, 11, 7, 0.88], ['cone', 0, 7.1, 5, 3.42, WHITE]] },
-}
-/** Kinds that hang in the air, and don't rest on the land. */
-const SKY = new Set(['cloud', 'planet', 'star'])
-/** Kinds that belong behind everything, or that nobody would trip over. */
-const AWAY = new Set([...SKY, 'mountain'])
-const tint = (c, main) => (typeof c === 'number' ? shade(main, c) : c)
-const shapes = (kind) => SCENERY[kind] ?? SCENERY.bush
+/** Groups that would look odd facing any way at all. The rest are turned by chance. */
+const NEAT = new Set(['Homes and buildings', 'Castles and ruins', 'Paths, walls and bridges', 'Streets', 'Vehicles, parked', 'Parks, sports and fairs', 'Rooms and furniture'])
 
 /** Works a level out. `things` are where the child's own start, so that
  * scenery keeps off them: { x, y, room, covers }. */
@@ -83,26 +47,61 @@ export function plan(level, view, things = []) {
     solid(p.shape, one, one.wide, one.long, one.tall, side ? (Math.sin(one.direction * RAD) < 0 ? 270 : 90) : one.direction)
     return one
   }))
+  const custom = list(level?.custom)
+  /** Which way it's really turned. From the side, long things run along the screen and the rest face you. */
+  const facing = (made, direction) => (!side ? direction : made.along ? (Math.sin(direction * RAD) < 0 ? 270 : 90) : 180)
+  /** Makes what's solid about a thing from the library solid. */
+  const firm = (it) => {
+    // Ramps come first, as they're the way up onto the rest.
+    for (const q of [...it.made.solids].sort((a, b) => (b.shape === 'ramp') - (a.shape === 'ramp'))) {
+      // From the side there's no going round it, and from above no going over.
+      if (q.when === (side ? 2 : 3) && view !== '3d') continue
+      if (view === 'top' && q.z * it.size > 1.5) continue
+      const [x, y] = turned(q.x * it.size, q.y * it.size, it.turn), turn = it.turn + q.turn
+      const [w, l, t] = [q.w * it.size, q.l * it.size, q.t * it.size], [s, c] = [Math.sin(turn * RAD), Math.cos(turn * RAD)]
+      const at = { x: it.x + x, y: it.y + y, z: it.z + q.z * it.size }
+      if (!side) solid(q.shape, at, w, l, t, turn)
+      else solid(q.shape === 'ramp' && Math.abs(s) < 0.5 ? 'block' : q.shape, at, Math.abs(w * c) + Math.abs(l * s), 1, t, s < 0 ? 270 : 90)
+    }
+  }
+  const objects = list(level?.objects).flatMap((o) => Array.from({ length: clamp(Math.round(num(o.repeat?.times)), 1, 200) }, (_, i) => {
+    const [x, y] = [num(o.x) + i * num(o.repeat?.x), num(o.y) + i * num(o.repeat?.y)], up = num(o.height) + i * num(o.repeat?.height)
+    const [size, spec] = [clamp(num(o.size) || 1, 0.1, 10), LIBRARY[o.kind]]
+    // One that builds itself to size gets more windows, not bigger ones.
+    const grow = spec?.fits ? size : 1, dim = (k) => (num(o[k]) || (grow === 1 ? 0 : spec[k])) * grow
+    const made = build(o.kind, { wide: dim('wide'), long: dim('long'), tall: dim('tall'), colour: o.colour, trim: o.trim, style: o.style, seed: `${x}:${y}` }, custom)
+    const it = { kind: o.kind, made, x, y, size: size / grow, turn: facing(made, num(o.direction)), firm: !!o.solid }
+    const [a, b] = turned(0, (made.long * it.size) / 2, it.turn)
+    // A bridge rests on the land at its ends, however deep it is between them.
+    const land = made.over ? Math.max(height(x + a, y + b), height(x - a, y - b)) : height(x, y)
+    it.z = side ? Math.max(made.sky ? y : height(x), y) + up : view === 'top' ? 0 : land + up
+    if (it.firm) firm(it)
+    return it
+  }))
   const near = ([x, y], a, b) => { const [dx, dy] = [b.x - a.x, b.y - a.y]; const t = clamp(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy || 1), 0, 1); return Math.hypot(x - a.x - t * dx, y - a.y - t * dy) }
   const free = (x, y, r) => {
     if (side) return true
     if (list(level.surfaces).some((s) => { const p = list(s.points), w = num(s.wide) / 2; return p.length > 1 ? p.some((a, i) => i && near([x, y], p[i - 1], a) < w + r) : p[0] && s.paint !== 'speckled' && ((x - p[0].x) / (w + r)) ** 2 + ((y - p[0].y) / (num(s.long) / 2 + r)) ** 2 < 1 })) return false
     if (list(level.water).some((w) => (view === 'top' || height(x, y) < num(w.height)) && Math.abs(x - num(w.x)) < num(w.wide) / 2 + r && Math.abs(y - num(w.y)) < num(w.long) / 2 + r)) return false
     if (pieces.some((p) => { const [a, b] = turned(x - p.x, y - p.y, -p.direction); return Math.abs(a) < p.wide / 2 + r && Math.abs(b) < p.long / 2 + r })) return false
+    if (objects.some((o) => { if (o.made.away) return false; const [a, b] = turned(x - o.x, y - o.y, -o.turn); return Math.abs(a) < (o.made.wide * o.size) / 2 + r && Math.abs(b) < (o.made.long * o.size) / 2 + r })) return false
     return !things.some((t) => (t.covers ? t.covers(x, y) : Math.hypot(x - t.x, y - t.y) < t.room + r + 0.5))
   }
+  const big = [] // Houses and such, which mustn't stand inside each other.
   const scenery = list(level?.scenery).flatMap((g, n) => {
-    const kind = shapes(g.kind), out = [], one = !num(g.wide) && !num(g.long)
+    const out = [], one = !num(g.wide) && !num(g.long)
     for (let i = 0; i < clamp(Math.round(num(g.many)), 1, 200); i++) {
       // Each has chances of its own, so moving one thing doesn't move them all.
       const r = random(`${n}:${i}:${g.kind}`), size = clamp(num(g.size) || 1, 0.1, 10) * (one ? 1 : r.between(0.8, 1.25))
-      const wide = kind.wide * size, turn = one ? 0 : r.between(0, 360)
+      const made = build(g.kind, { colour: g.colour, seed: i % 5 }, custom)
+      const turn = facing(made, one || NEAT.has(LIBRARY[g.kind]?.group) ? 180 : r.between(0, 360)), room = (Math.max(made.wide, made.long) * made.trunk * size) / 2
       for (let t = 0; t < 12; t++) {
-        const x = num(g.x) + r.between(-0.5, 0.5) * num(g.wide), y = num(g.y) + (side && !SKY.has(g.kind) ? 0 : r.between(-0.5, 0.5) * num(g.long))
-        if (!one && !AWAY.has(g.kind) && !free(x, y, wide / 2)) continue
-        const z = side ? (SKY.has(g.kind) ? y : Math.max(height(x), y)) : view === 'top' ? 0 : height(x, y) + (SKY.has(g.kind) ? 14 + r.between(0, 6) : 0)
-        const it = { kind: g.kind, x, y, z, size, turn: g.kind === 'fence' || g.kind === 'house' ? 0 : turn, colour: g.colour }
-        if (g.solid && !side && !SKY.has(g.kind)) solid(['house', 'fence', 'crate'].includes(g.kind) ? 'block' : 'round', it, wide, g.kind === 'fence' ? 0.2 * size : g.kind === 'house' ? 2.6 * size : wide, kind.tall * size, 0)
+        const x = num(g.x) + r.between(-0.5, 0.5) * num(g.wide), y = num(g.y) + (side && !made.sky ? 0 : r.between(-0.5, 0.5) * num(g.long))
+        if (!one && !made.away && (!free(x, y, room) || (!side && big.some((b) => b.room + room > 2 && Math.hypot(b.x - x, b.y - y) < b.room + room)))) continue
+        const z = side ? (made.sky ? y : Math.max(height(x), y)) : view === 'top' ? 0 : height(x, y) + (made.sky ? 14 + r.between(0, 6) : 0)
+        const it = { kind: g.kind, made, x, y, z, size, turn }
+        if (g.solid && !side && !made.sky) firm(it)
+        if (room > 0.8 && !made.away) big.push({ x, y, room })
         out.push(it)
         break
       }
@@ -117,8 +116,8 @@ export function plan(level, view, things = []) {
   const painted = [...box]
   for (const p of pieces) { const [s, c] = [Math.abs(Math.sin(p.direction * RAD)), Math.abs(Math.cos(p.direction * RAD))]; take(p.x, p.y, (p.wide * c + p.long * s) / 2, (p.wide * s + p.long * c) / 2) }
   for (const t of things) take(t.x, t.y, t.room)
-  for (const s of scenery) if (!AWAY.has(s.kind)) take(s.x, s.y, 1)
-  return { level, view, land, height, solids, pieces, scenery, painted, box: box[0] <= box[2] ? box : [-10, -10, 10, 10] }
+  for (const s of [...objects, ...scenery]) if (!s.made.away) take(s.x, s.y, Math.max(1, (Math.max(s.made.wide, s.made.long) * s.size) / 2 - 1))
+  return { level, view, land, height, solids, pieces, objects, scenery, painted, box: box[0] <= box[2] ? box : [-10, -10, 10, 10] }
 }
 
 // ---- drawing on a canvas ----
@@ -189,38 +188,93 @@ function paintGround(pen, level, X, Y, s) {
     pen.restore()
   }
 }
-/** One bit of scenery. `x`, `y` are the dots where its feet are. */
-function drawBit(pen, it, x, y, s) {
-  s *= it.size
-  for (const [shape, a, up, w, t, colour] of shapes(it.kind).of) {
-    pen.fillStyle = tint(colour, it.colour)
-    const [cx, low, wide, tall] = [x + a * s, y - up * s, w * s, t * s]
-    pen.beginPath()
-    if (shape === 'ball') pen.ellipse(cx, low - tall / 2, wide / 2, tall / 2, 0, 0, 7)
-    else if (shape === 'cone') { pen.moveTo(cx - wide / 2, low); pen.lineTo(cx, low - tall); pen.lineTo(cx + wide / 2, low) } else pen.rect(cx - wide / 2, low - tall, wide, tall)
-    pen.fill()
-  }
+/** The outside of some dots, going round anticlockwise. */
+function hull(dots) {
+  const p = [...dots].sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = (all) => { const out = []; for (const d of all) { while (out.length > 1 && (out.at(-1)[0] - out.at(-2)[0]) * (d[1] - out.at(-2)[1]) - (out.at(-1)[1] - out.at(-2)[1]) * (d[0] - out.at(-2)[0]) <= 0) out.pop(); out.push(d) } out.pop(); return out }
+  return [...half(p), ...half(p.reverse())]
 }
-/** The same from above: only its outlines, from the bottom up. */
-function drawAbove(pen, it, x, y, s) {
-  s *= it.size
-  pen.save()
-  pen.translate(x, y)
-  pen.rotate(it.turn * RAD)
-  for (const [shape, a, , w, , colour] of [...shapes(it.kind).of].sort((a, b) => a[2] + a[4] - b[2] - b[4])) {
-    pen.fillStyle = tint(colour, it.colour)
+const flats = new WeakMap()
+/** How near something on a round shape has to be to show in front of it. */
+const NEAR = { cone: 0.5, pyramid: 0.5, dome: 0.7, ball: 0.75, post: 0.9 }
+/** What a thing from the library looks like from the side or from above, in
+ * steps from where it stands: { all: [{ colour, dots, ... }], box }. */
+function flatten(made, side, turn) {
+  if (!flats.has(made)) flats.set(made, new Map())
+  const key = `${side}${turn}`, had = flats.get(made).get(key)
+  if (had) return had
+  const box = [0, 0, 0, 0], all = made.shapes.map((q) => {
+    const at = corners(q).map(([x, y, z]) => [...turned(x, y, turn), z]), on = at.map(([x, y, z]) => [x, side ? z : y])
+    for (const [x, y] of on) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y) }
+    const middle = at.reduce((n, p) => n + p[1], 0) / at.length, one = { near: side ? (middle - Math.min(...at.map((p) => p[1]))) * (NEAR[q.s] ?? 1) - middle + (q.over ?? 0) : Math.max(...at.map((p) => p[2])) + (q.over ?? 0), glass: q.glass, colour: q.c }
+    if (q.s === 'ring') return { ...one, thick: q.l, line: on.map(([x, y], i) => { const [cx, cy] = [(on[0][0] + on[12][0]) / 2, (on[0][1] + on[12][1]) / 2], k = 1 - q.l / Math.max(q.w, 0.01); return [cx + (x - cx) * k, cy + (y - cy) * k] }) }
+    if (!FACES[q.s]) return { ...one, faces: [{ dots: hull(on), colour: q.c }], round: true }
+    return { ...one, faces: FACES[q.s].flatMap((f) => {
+      const dots = f.map((i) => on[i])
+      if (dots.reduce((n, d, i) => { const e = dots[(i + 1) % dots.length]; return n + d[0] * e[1] - d[1] * e[0] }, 0) < 1e-6) return []
+      const [a, b, c] = f.map((i) => at[i]), [u, v] = [b.map((n, i) => n - a[i]), c.map((n, i) => n - a[i])]
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], far = Math.hypot(...n) || 1
+      return [{ dots, colour: shade(q.c, side ? 1 + (n[2] / far) * 0.14 - (n[0] / far) * 0.1 : 0.82 + (n[2] / far) * 0.18 - (n[0] / far) * 0.12) }]
+    }) }
+  }).sort((a, b) => a.near - b.near)
+  const out = { all, box }
+  flats.get(made).set(key, out)
+  return out
+}
+const trace = (pen, dots, s) => { dots.forEach(([x, y], i) => pen[i ? 'lineTo' : 'moveTo'](x * s, -y * s)); pen.closePath() }
+function drawShapes(pen, { all }, s, side) {
+  if (!side) {
+    pen.save()
+    pen.translate(s * 0.14, s * 0.2)
+    pen.fillStyle = '#0003'
     pen.beginPath()
-    if (shape === 'box') pen.rect((a - w / 2) * s, -(it.kind === 'fence' ? 0.1 : w / 2) * s, w * s, (it.kind === 'fence' ? 0.2 : w) * s)
-    else pen.ellipse(a * s, 0, (w / 2) * s, (w / 2) * s, 0, 0, 7)
+    for (const q of all) if (q.faces) trace(pen, hull(q.faces.flatMap((f) => f.dots)), s)
     pen.fill()
+    pen.restore()
   }
-  pen.restore()
+  pen.lineJoin = 'round'
+  for (const q of all) {
+    pen.globalAlpha = q.glass ? 0.6 : 1
+    if (q.line) { pen.strokeStyle = q.colour; pen.lineWidth = q.thick * s; pen.beginPath(); trace(pen, q.line, s); pen.stroke(); continue }
+    for (const f of q.faces) {
+      // A thin line in its own colour hides the joins.
+      pen.fillStyle = pen.strokeStyle = f.colour
+      pen.lineWidth = 0.6
+      pen.beginPath()
+      trace(pen, f.dots, s)
+      pen.fill()
+      if (!q.glass && !q.round) pen.stroke()
+    }
+  }
+  pen.globalAlpha = 1
+}
+// Pictures of them, so that hundreds can be drawn every frame.
+let prints = new Map()
+/** Draws one. `x`, `y` are the dots where it stands. */
+function drawOne(pen, it, x, y, s, side, sharp) {
+  // From above, turning a picture in 24 steps is near enough.
+  const turn = side ? it.turn : Math.round(it.turn / 15) * 15, flat = flatten(it.made, side, turn), [x0, y0, x1, y1] = flat.box
+  const k = s * it.size, fine = Math.pow(1.3, Math.ceil(Math.log(Math.max(0.5, k * sharp)) / Math.log(1.3)))
+  const [w, h] = [Math.ceil((x1 - x0) * fine) + 4 + Math.ceil(fine * 0.3), Math.ceil((y1 - y0) * fine) + 4 + Math.ceil(fine * 0.3)]
+  if (w * h > 1.5e6) { pen.save(); pen.translate(x, y); drawShapes(pen, flat, k, side); pen.restore(); return }
+  let print = prints.get(flat)
+  if (print?.fine !== fine) {
+    // Browsers only let a page have so many dots of canvas.
+    if (prints.size > 300) prints = new Map()
+    print = { fine, canvas: canvasOf(w, h) }
+    const q = print.canvas.getContext('2d')
+    q.translate(2 - x0 * fine, 2 + y1 * fine)
+    drawShapes(q, flat, fine, side)
+    prints.set(flat, print)
+  }
+  const z = k / fine
+  pen.drawImage(print.canvas, x - (2 - x0 * fine) * z, y - (2 + y1 * fine) * z, w * z, h * z)
 }
 
 /** Everything in the level that's flat: from the side, or from above. */
 export function drawFlat(pen, p, { X, Y, scale: s, w, h }) {
-  const { level } = p, side = p.view === 'side'
+  const { level } = p, side = p.view === 'side', sharp = pen.getTransform?.()?.a ?? 1
   if (!level) return
+  const wide = (q) => Math.max(q.made.wide, q.made.long) * q.size + 2
   const seen = (x, r) => X(x) > -r * s && X(x) < w + r * s
   if (!side) {
     paintGround(pen, level, X, Y, s)
@@ -252,12 +306,13 @@ export function drawFlat(pen, p, { X, Y, scale: s, w, h }) {
       if (q.shape === 'round') { pen.beginPath(); pen.arc(0, 0, a / 2, 0, 7); pen.stroke() } else pen.strokeRect(-a / 2, -b / 2, a, b)
       pen.restore()
     }
-    for (const q of p.scenery) if (seen(q.x, 8 * q.size)) drawAbove(pen, q, X(q.x), Y(q.y), s)
+    for (const q of [...p.objects, ...p.scenery]) if (seen(q.x, wide(q)) && Y(q.y) > -wide(q) * s && Y(q.y) < h + wide(q) * s) drawOne(pen, q, X(q.x), Y(q.y), s, false, sharp)
     return
   }
   // From the side. Far things first, then the land, then what's solid.
   const line = (from, to, close) => { pen.beginPath(); for (let x = from; ; x = Math.min(to, x + 6)) { pen[x === from ? 'moveTo' : 'lineTo'](x, Y(p.height(X.back(x)))); if (x >= to) break } if (close !== undefined) { pen.lineTo(to, close); pen.lineTo(from, close); pen.closePath() } }
-  for (const q of p.scenery) if (AWAY.has(q.kind) && seen(q.x, 9 * q.size)) { pen.globalAlpha = q.kind === 'mountain' ? 0.55 : 0.9; drawBit(pen, q, X(q.x), Y(q.z), s) }
+  const [behind, far] = [[...p.objects.filter((o) => !o.firm), ...p.scenery], (q) => q.made.away]
+  for (const q of behind) if (far(q) && seen(q.x, wide(q))) { pen.globalAlpha = q.made.sky ? 0.9 : 0.55; drawOne(pen, q, X(q.x), Y(q.z), s, true, sharp) }
   // Land far off, or the mountains would float above a pit.
   if (Y(0) < h) { pen.globalAlpha = 0.45; pen.fillStyle = shade(level.ground, 0.9); pen.fillRect(0, Y(0), w, h - Y(0)) }
   pen.globalAlpha = 1
@@ -271,15 +326,15 @@ export function drawFlat(pen, p, { X, Y, scale: s, w, h }) {
     pen.fillStyle = shade(q.colour, 1.3)
     pen.fillRect(a, Y(num(q.height)), b - a, s * 0.1)
   }
-  for (const q of p.scenery) if (!AWAY.has(q.kind) && seen(q.x, 5 * q.size)) drawBit(pen, q, X(q.x), Y(q.z) + 2, s)
+  for (const q of behind) if (!far(q) && seen(q.x, wide(q))) drawOne(pen, q, X(q.x), Y(q.z) + 2, s, true, sharp)
   line(0, w, h + 5)
   pen.fillStyle = shade(level.ground, 0.72)
   pen.fill()
   pen.lineWidth = s * 0.5
   pen.lineJoin = 'round'
-  line(0, w)
   pen.save()
   pen.translate(0, s * 0.24)
+  line(0, w)
   pen.strokeStyle = level.ground
   pen.stroke()
   for (const q of list(level.surfaces)) {
@@ -304,6 +359,7 @@ export function drawFlat(pen, p, { X, Y, scale: s, w, h }) {
     }
     pen.restore()
   }
+  for (const q of p.objects) if (q.firm && seen(q.x, wide(q))) drawOne(pen, q, X(q.x), Y(q.z), s, true, sharp)
 }
 
 // ---- in 3D ----
@@ -420,36 +476,50 @@ export function ground3d(THREE, p, colour) {
   return { object: all, mesh, free: () => free(all) }
 }
 
-/** The scenery: one mesh for each shape of each kind, however many there are. */
+/** A unit shape, standing on its bottom. Small ones need less detail. */
+function unit(THREE, s, fine, thick) {
+  if (s === 'ball') return new THREE.SphereGeometry(0.5, [6, 10, 18][fine], [4, 7, 12][fine]).translate(0, 0.5, 0)
+  if (s === 'dome') return new THREE.SphereGeometry(1, [8, 12, 20][fine], [3, 5, 8][fine], 0, Math.PI * 2, 0, Math.PI / 2).scale(0.5, 1, 0.5)
+  if (s === 'cone') return new THREE.ConeGeometry(0.5, 1, [6, 12, 20][fine]).translate(0, 0.5, 0)
+  if (s === 'post') return new THREE.CylinderGeometry(0.5, 0.5, 1, [6, 12, 24][fine]).translate(0, 0.5, 0)
+  if (s === 'pyramid') return new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4).translate(0, 0.5, 0)
+  if (s === 'ring') return new THREE.TorusGeometry(0.5 - thick / 2, thick / 2, 8, [16, 24, 40][fine]).translate(0, 0.5, 0)
+  if (s === 'wedge') return wedge(THREE, 1, 1, 1)
+  if (s === 'roof') { const g = new THREE.CylinderGeometry(1, 1, 1, 3).rotateX(-Math.PI / 2); g.computeBoundingBox(); const { min, max } = g.boundingBox; return g.translate(0, -min.y, 0).scale(1 / (max.x - min.x), 1 / (max.y - min.y), 1) }
+  return new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0)
+}
+/** Everything from the library: one mesh for each shape, however many there are. */
 export function scenery3d(THREE, p) {
-  const all = new THREE.Group(), groups = new Map()
-  for (const s of p.scenery) { const k = `${s.kind}|${s.colour}`; groups.set(k, [...(groups.get(k) ?? []), s]) }
-  const at = new THREE.Object3D(), part = new THREE.Object3D(), both = new THREE.Matrix4()
-  for (const [k, some] of groups) {
-    const [kind, colour] = k.split('|')
-    for (const [shape, a, up, w, t, c, front] of shapes(kind).of) {
-      const flatBox = shape === 'box' && front
-      const g = shape === 'ball' ? new THREE.SphereGeometry(0.5, 12, 9) : shape === 'cone' ? new THREE.ConeGeometry(0.5, 1, kind === 'house' ? 4 : 12) : shape === 'post' ? new THREE.CylinderGeometry(0.5, 0.5, 1, 12) : new THREE.BoxGeometry(1, 1, 1)
-      if (kind === 'house' && shape === 'cone') g.rotateY(Math.PI / 4)
-      const glows = kind === 'lamp' && c === 1 || kind === 'star' || (kind === 'house' && c === '#ffe8a3')
-      const m = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ color: tint(c, colour), roughness: 0.9, flatShading: kind === 'rock' || kind === 'crystal' || kind === 'mountain', ...(glows && { emissive: tint(c, colour), emissiveIntensity: 0.6 }) }), some.length)
-      const deep = flatBox ? 0.12 : kind === 'fence' ? (w > 1 ? 0.08 : 0.16) : kind === 'house' && shape === 'box' ? 2.6 : kind === 'cactus' && shape === 'box' ? 0.24 : w
-      part.position.set(a, up + t / 2, front ? front : 0)
-      part.scale.set(w, t, deep)
+  const all = new THREE.Group(), groups = new Map(), items = [...p.objects, ...p.scenery]
+  // Very many at once are drawn more plainly.
+  const crowded = items.reduce((n, it) => n + it.made.shapes.length, 0) > 3000
+  for (const it of items) for (const q of it.made.shapes) {
+    const big = Math.max(q.w, q.l) * it.size, fine = ['box', 'wedge', 'roof', 'pyramid'].includes(q.s) ? 1 : Math.max(0, (big < 0.45 ? 0 : big < 2.2 ? 1 : 2) - (crowded ? 1 : 0)), thick = q.s === 'ring' ? +clamp(q.l / q.w, 0.02, 0.45).toFixed(2) : 0
+    const k = [q.s, fine, thick, it.made.flat, q.glow ? q.c : '', !!q.glass, it.made.away, it.kind === 'cloud'].join('|')
+    if (!groups.has(k)) groups.set(k, { q, it, fine, thick, some: [] })
+    groups.get(k).some.push([it, q])
+  }
+  const at = new THREE.Object3D(), part = new THREE.Object3D(), both = new THREE.Matrix4(), tone = new THREE.Color()
+  part.rotation.order = 'YXZ'
+  for (const { q, it, fine, thick, some } of groups.values()) {
+    const m = new THREE.InstancedMesh(unit(THREE, q.s, fine, thick), new THREE.MeshStandardMaterial({ roughness: 0.9, side: q.s === 'dome' ? THREE.DoubleSide : THREE.FrontSide, flatShading: it.made.flat || q.s === 'pyramid' || q.s === 'roof', ...(q.glow && { emissive: q.c, emissiveIntensity: 0.6 }), ...(q.glass && { transparent: true, opacity: 0.5, depthWrite: false }) }), some.length)
+    some.forEach(([o, s], i) => {
+      at.position.set(o.x, o.z, -o.y)
+      at.rotation.y = -o.turn * RAD
+      at.scale.setScalar(o.size)
+      at.updateMatrix()
+      part.position.set(s.x, s.z, -s.y)
+      part.rotation.set(-(s.lean ?? 0) * RAD, -(s.turn ?? 0) * RAD, -(s.roll ?? 0) * RAD)
+      part.scale.set(s.w, s.t, s.s === 'ring' ? s.w : s.l)
       part.updateMatrix()
-      some.forEach((s, i) => {
-        at.position.set(s.x, s.z, -s.y)
-        at.rotation.y = -s.turn * RAD
-        at.scale.setScalar(s.size)
-        at.updateMatrix()
-        m.setMatrixAt(i, both.multiplyMatrices(at.matrix, part.matrix))
-      })
-      m.name = kind
-      m.castShadow = !AWAY.has(kind)
-      m.receiveShadow = !AWAY.has(kind)
-      m.frustumCulled = false
-      all.add(m)
-    }
+      m.setMatrixAt(i, both.multiplyMatrices(at.matrix, part.matrix))
+      m.setColorAt(i, tone.set(s.c))
+    })
+    m.name = it.kind === 'cloud' ? 'cloud' : it.made.sky ? 'sky' : 'scenery'
+    m.castShadow = !it.made.away && !q.glass && fine > 0
+    m.receiveShadow = !it.made.away
+    m.frustumCulled = false
+    all.add(m)
   }
   return { object: all, free: () => free(all) }
 }

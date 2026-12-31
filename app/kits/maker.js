@@ -1040,8 +1040,8 @@ canvas{touch-action:none;display:block}
       me[up] += me.rise * STEP
       me.onGround = false
       if (me[up] <= ground) { me[up] = ground; land(it) }
-      // Walking down a hill isn't falling off it.
-      else if (on && level.land.length && me[up] - ground < Math.hypot(me.x - was.x, side() ? 0 : me.y - was.y) * STEEPEST + 0.05) { me[up] = ground; land(it) }
+      // Walking down a hill isn't falling off it. On a bridge over it, it would be.
+      else if (on && level.land.length && was[up] - floor(was.x, was.y) < 0.02 && me[up] - ground < Math.hypot(me.x - was.x, side() ? 0 : me.y - was.y) * STEEPEST + 0.05) { me[up] = ground; land(it) }
     }
     if (kind.about.solid || kind.about.ground || (kit.view !== '3d' && !kind.about.falls && me.x === was.x && me.y === was.y)) { it.base = base; return }
     const others = all.filter((s) => s !== it && s.kind.about.solid && !s.gone && s.me.visible).flatMap(hulls)

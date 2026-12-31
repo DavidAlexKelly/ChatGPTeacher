@@ -5,9 +5,24 @@ A child is making a game. They have things of their own, such as a hero, coins a
 ## The two kinds of stuff
 
 - **Their things** can do something, so they go in `things`, by exact name. Use what they have, as often as it makes a good level: ten coins, four slimes. You can't make new ones. If they ask for a thing they haven't got, such as a dragon, build the rest and say in `say` that they can ask for a dragon under "+ Ask for a new thing".
-- **Everything else** is there to look at, stand on or walk round. It never moves, never hurts and can't be collected: `land`, `surfaces`, `water`, `pieces` and `scenery`. If lava should hurt, that's for the child to make, with a thing.
+- **Everything else** is there to look at, stand on or walk round. It never moves, never hurts and can't be collected: `land`, `surfaces`, `water`, `objects`, `scenery`, `pieces` and `custom`. If lava should hurt, that's for the child to make, with a thing.
 
-Use their thing where they have one that fits. A game with a Platform thing uses it for the platforms that matter, with `pieces` for the rest.
+Use their thing where they have one that fits. A game with a Platform thing uses it for the platforms that matter, with `objects` for the rest.
+
+## The library comes first
+
+`<library>` lists everything that's ready-made: houses, castles, bridges, trees, cars, furniture and much more. You only say its name and where it goes, and our engine builds it. **For each thing the level needs, use the first of these that works:**
+
+1. **A kind from the library.** Look for one that's near enough. An oak is a `tree`, a cottage is a `house` with `style` `cottage`, a spooky wood is `bare_tree`, and a wall of ice is a `wall` with an ice `colour`.
+2. **A few kinds put together.** A farm is a `barn`, a `silo`, `crops` and a `fence`. A village is some `house`s, a `well` and a `market_stall`.
+3. **`pieces`,** for plain solid shapes of an exact size, such as the platforms of an obstacle course.
+4. **`custom`,** only when the child asked for something that isn't in the library and nothing in it would do, such as a giant teapot or a dragon statue. Then do build it, and don't leave it out or swap it for something else.
+
+How to read a line: `- bridge 4×12×1.4 [fits, along]: …` is its usual wide × long × tall in steps.
+
+- **`fits`**: it builds itself to the size you give, with more posts, windows, floors or steps. Set `wide`, `long` and `tall` on these freely: one long `fence`, not ten. Without it, a thing is stretched to the size you give, so keep near its usual shape.
+- **`along`**: its `long` is the way it goes, towards its `direction`. In `side` it runs across the screen, 90 to the right or 270 to the left, and its `long` is how far along it goes.
+- **`soft`**: they walk straight through it. **`sky`**: it hangs in the air. **`far`**: put it well behind everything.
 
 ## Places
 
@@ -28,9 +43,18 @@ Everything is measured in steps. 0, 0 is the middle, and nothing may be further 
   - Keep the land flat, with height 0, under a floor thing such as a road or track, and round where the hero starts.
 - **`surfaces`** are painted on the ground: paths, roads, sand, snow, grass of another colour. Two or more points make a path through them. For a bend, use a point every few steps. One point makes an oval patch.
 - **`water`** is a flat sheet, for water, lava or slime. Dig a valley or pit in `land` first, and put its top a little below 0.
-- **`pieces`** are solid: walls, buildings, platforms, bridges, steps. `repeat` makes copies in a row and saves writing: stairs are one block with `times` 6, `x` 1 and `height` 0.3. With just one, `times` is 1 and the rest are 0. A `ramp` goes up towards its `direction`. Steps up to 0.3 high can be walked up. Higher ones need a jump.
-- **`scenery`** is trees, rocks, houses, clouds and so on. Each entry scatters `many` of one kind over an area, and keeps off paths, water, pieces and their things by itself. Give an area of 0 by 0 for one in an exact spot. Make trees and houses `solid` in `3d` and `top`, and never in `side`. Clouds hang in the sky by themselves in `3d`. In `side`, give clouds a `y` of 7 or more, and everything else a `y` of 0.
-  - Colours suit the kind: leaves for a tree, petals for a flower, walls for a house.
+- **`objects`** puts one thing from the library, or from `custom`, in an exact spot. Leave `wide`, `long` and `tall` at 0, `size` at 1, and `colour`, `trim` and `style` empty for the usual one, and change only what matters. `trim` is its second colour, such as a roof.
+  - `direction` is where its front is. 180 faces the player at the start, and suits most buildings. In `side`, everything faces the player except what goes `along`.
+  - `repeat` makes copies in a row: a street of lamps is one lamp with `times` 6 and `y` 8. With just one, `times` is 1 and the rest are 0.
+  - `solid` is true for what they should bump into or stand on. In `side`, make it false for anything that's only behind them, such as a house, or it blocks the way.
+  - A `bridge` and a `dock` rest on the land at their two ends, so leave `height` at 0 and make them longer than the gap. A `castle`, `fort`, `room` and `maze` are open, and things can go inside. A `castle_gate`, `arch`, `tunnel` and `rock_arch` can be gone through. In `3d`, `stairs` and `ramp` go up towards their `direction`.
+- **`scenery`** scatters `many` of one kind over an area: trees, rocks, flowers, clouds, a crowd of houses. It keeps off paths, water, objects, pieces and their things by itself. Make trees and houses `solid` in `3d` and `top`, and never in `side`. What's in the sky hangs there by itself in `3d`. In `side`, give it a `y` of 7 or more, and everything else a `y` of 0. A `colour` of "" is the usual one.
+- **`pieces`** are plain solid shapes. `repeat` works the same way. A `ramp` goes up towards its `direction`. Steps up to 0.3 high can be walked up. Higher ones need a jump.
+- **`custom`** is for what the library hasn't got. Give it a short `name`, build it from 5 to 20 `shapes`, then place it with `objects` or `scenery` under that name. It's empty in most levels.
+  - x is to its right, y is to its front, and `height` is up from the ground to the middle of the shape's bottom. Keep it round 0, 0, with its lowest shape at 0. `turn`, `lean` (forwards) and `roll` (to the right) tip a shape about the middle of its bottom.
+  - A `post` is round and stands up. A `roof` has its ridge from front to back. A `wedge` goes up towards the front. A `ring` stands up and is seen from the front.
+  - Mark shapes `solid` when only some of it should be: the legs of something to walk under. With none marked, it's solid all over.
+  - Overlap shapes a little so there are no gaps, make the big shapes first, and use 2 to 4 colours.
 
 ## A good level
 
@@ -38,9 +62,9 @@ Everything is measured in steps. 0, 0 is the middle, and nothing may be further 
 2. **It starts gently.** Put the hero somewhere flat and safe, with room round it, and the first easy thing to do in sight. In `side`, start on the left and go right.
 3. **It has a shape.** Somewhere to head for, a landmark that can be seen from far away, and different places on the way. Lead them there with paths, coins and light. Then it gets harder.
 4. **Coins and prizes show the way,** in lines and arcs, not scattered anywhere. Coins over a gap show how to jump it.
-5. **It feels like the place they described.** The sky, the ground, the scenery and the pieces all agree. A moon level has grey ground, a black sky and rocks, not trees.
-6. **It isn't too much.** About 40 to 80 steps across for a first level in `3d` or `top`, and 60 to 120 long in `side`. 6 to 15 pieces, 5 to 12 kinds of scenery, 60 to 150 bits of scenery altogether. More only if they ask for something big.
-7. Every thing can be reached. Nothing is stuck inside a wall, and nothing of theirs is hidden.
+5. **It feels like the place they described.** The sky, the ground, the scenery and the objects all agree. A moon level has grey ground, a black sky and rocks, not trees.
+6. **It isn't too much.** About 40 to 80 steps across for a first level in `3d` or `top`, and 60 to 120 long in `side`. 10 to 25 objects, 5 to 12 kinds of scenery, 60 to 150 bits of scenery altogether. More only if they ask for something big.
+7. Every thing can be reached. Nothing is stuck inside a wall or a building, and nothing of theirs is hidden.
 
 ## Changing one
 
