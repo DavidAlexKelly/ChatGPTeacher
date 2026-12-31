@@ -337,7 +337,7 @@ test('a child makes variables, and works one out in steps', async ({ browser, re
   await kid.getByRole('button', { name: 'Stop' }).click()
 
   // One in use can't go. A new name shows on its blocks, and it can't go round in a circle.
-  await kid.getByRole('button', { name: 'Level', exact: true }).click()
+  await kid.locator('.inside').getByRole('button', { name: 'Level', exact: true }).click()
   await expect(panel.getByText('Used in 1 block, Danger')).toBeVisible()
   await expect(panel.getByRole('button', { name: 'Delete it' })).toHaveCount(0)
   await panel.getByLabel('Name').fill('Stage')

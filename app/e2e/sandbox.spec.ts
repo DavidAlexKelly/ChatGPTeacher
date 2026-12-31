@@ -7,7 +7,9 @@ import { fake, page_, script } from './pretend'
 const FPS = page_(`<style>body{margin:0}canvas{display:block}#out{position:fixed;margin:0;color:#fff}</style><p id="out"></p><script type="module">
 import * as THREE from 'three'
 import { firstPerson } from 'kits/first-person'
-const renderer = new THREE.WebGLRenderer({ antialias: true })
+const renderer = new THREE.WebGLRenderer({ antialias: false })
+// Without a graphics card a big picture is slow, and a short press can fall between two frames.
+renderer.setPixelRatio(0.3)
 document.body.append(renderer.domElement)
 const scene = new THREE.Scene()
 scene.background = new THREE.Color('#88ccff')
@@ -129,13 +131,16 @@ test('in a first-person game you walk, stop at walls, jump, turn and hit what yo
   await expect.poll(async () => (await now()).top).toBeGreaterThan(1)
   await expect.poll(async () => (await now()).on).toBe(true)
   expect(Math.abs((await now()).y)).toBeLessThan(0.1)
-  // Back to the middle, then round to the robot on the right, firing on the way.
+  // Back to the middle, then round to the robot on the right.
   await page.keyboard.down('s')
   await expect.poll(async () => (await now()).z, { intervals: [20] }).toBeGreaterThan(-0.5)
   await page.keyboard.up('s')
   expect((await now()).hits).toBe(0)
   await expect(async () => {
-    await page.keyboard.press('ArrowRight', { delay: 40 })
+    // The robot is at 8, 0. Turning goes at 2.2 a second.
+    const { x, z, turn } = await now()
+    const off = turn - Math.atan2(x - 8, z)
+    if (Math.abs(off) > 0.04) await page.keyboard.press(off > 0 ? 'ArrowRight' : 'ArrowLeft', { delay: (Math.abs(off) / 2.2) * 700 })
     await page.keyboard.press('f')
     expect((await now()).hits).toBeGreaterThan(0)
   }).toPass({ intervals: [10] })

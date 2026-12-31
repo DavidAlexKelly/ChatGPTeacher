@@ -13,6 +13,7 @@
   import { mendSigns } from './signs'
   import Features from './Features.svelte'
   import Helper from './Helper.svelte'
+  import Level from './Level.svelte'
   import Names from './Names.svelte'
   import PartBox from './PartBox.svelte'
   import PartTester from './PartTester.svelte'
@@ -36,7 +37,7 @@
   let playing = $state(false)
   let error = $state('')
   let pane = $state<'blocks' | 'game' | 'help'>('blocks')
-  let below = $state<'part' | 'blocks' | 'ideas' | 'variables' | 'help' | 'saves'>('blocks')
+  let below = $state<'part' | 'blocks' | 'level' | 'ideas' | 'variables' | 'help' | 'saves'>('blocks')
   let code = $state(false)
   let naming = $state(false)
   let width = $state(1200)
@@ -45,6 +46,8 @@
   let editor = $state<ReturnType<typeof Editor>>()
   let helper = $state<ReturnType<typeof Helper>>()
   let features = $state<ReturnType<typeof Features>>()
+  let level = $state<ReturnType<typeof Level>>()
+  let hulls = $state(false)
 
   // ---- keeping it ----
 
@@ -56,7 +59,7 @@
   async function load() {
     try {
       const r = await api<{ play: Partial<Play>; rev: number }>('GET', `/kid/maker/play/${id}`)
-      const blank: Play = { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, variables: [], done: [] }
+      const blank: Play = { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, variables: [], done: [], levelled: 0 }
       let next: Play = { ...blank, ...r.play }
       rev = r.rev
       // Changes that never reached the server, from before a crash or lost Wi-Fi.
@@ -152,6 +155,30 @@
       if (!part) part = fresh[0].key
     })
   })
+  // Colours picked for an older look would hide the new one.
+  $effect(() => {
+    const [now, parts] = [play, m.parts]
+    if (!now) return
+    untrack(() => {
+      const old = parts.filter((p) => now.looks[p.key]?.colours && p.styled > (now.looks[p.key].style ?? 0))
+      if (old.length) change({ ...now, looks: { ...now.looks, ...Object.fromEntries(old.map((p) => [p.key, { size: now.looks[p.key].size }])) } })
+    })
+  })
+  // A new level goes in once. The one before is kept, in case they liked it more.
+  $effect(() => {
+    // A plain copy, as it's sent on to the game.
+    const [now, next] = [play, $state.snapshot(m.level) as typeof m.level]
+    if (!now || playing || next?.status !== 'ready' || !next.level || next.id <= now.levelled) return
+    untrack(() => {
+      const laid = next.places ?? []
+      // Something that came while it was being made isn't in it, so it stays put.
+      const rest = now.places.filter((p) => !laid.some((l) => l.part === p.part) && !next.left_out?.includes(p.part))
+      change({ ...now, level: next.level, levelled: next.id, places: [...laid, ...rest].slice(0, 80), before: { level: now.level ?? null, places: now.places } })
+      place = ''
+      setTimeout(() => stage?.whole(true))
+    })
+  })
+  $effect(() => { stage?.hulls(hulls && below === 'part') })
   $effect(() => {
     if (part && m.parts.some((p) => p.key === part && p.about)) return
     const first = m.parts.find((p) => p.about)?.key ?? ''
@@ -259,6 +286,11 @@
     pane = 'help'
     setTimeout(() => features?.focus())
   }
+  function lay() {
+    below = 'level'
+    pane = 'help'
+    setTimeout(() => level?.focus())
+  }
   function shown() {
     pane = 'blocks'
     code = false
@@ -298,7 +330,7 @@
       <div class="parts" role="group" aria-label="Parts">
         {#each m.parts as p (p.key)}
           {#if p.about}
-            <button class="small" aria-pressed={part === p.key} onclick={() => pick(p.key)}><span aria-hidden="true">{p.icon}</span> {p.name}{#if p.changing}<span class="busy" title="Learning something new"><span class="vh"> learning something new</span></span>{/if}</button>
+            <button class="small" aria-pressed={part === p.key} onclick={() => pick(p.key)}><span aria-hidden="true">{p.icon}</span> {p.name}{#if p.changing}<span class="busy" title={p.change ? 'Changing how it looks' : 'Learning something new'}><span class="vh"> {p.change ? 'changing how it looks' : 'learning something new'}</span></span>{/if}</button>
           {:else if p.status === 'failed'}
             <span class="tag bad">{p.name} didn't work</span><button class="small" onclick={() => kid.send(`/maker/again/${p.id}`)} disabled={!!kid.busy}>Try again</button><button class="small" onclick={() => remove(p.id)}>Forget it</button>
           {:else}<span class="tag coming" role="status"><span aria-hidden="true">{p.icon}</span> {p.name} {STATUS[p.status]}<span class="busy"></span></span>{/if}
@@ -307,6 +339,7 @@
       </div>
       <div class="tools row">
         <button class="small feature" onclick={describe}>+ Describe a feature</button>
+        <button class="small feature" onclick={lay}>+ Describe a level</button>
         <button class="small" onclick={() => editor?.undo(false)} disabled={code || variable !== null}>Undo</button>
         <button class="small" onclick={() => editor?.undo(true)} disabled={code || variable !== null}>Redo</button>
         <button class="small" aria-pressed={code} onclick={() => { editor?.flush(); variable = null; code = !code }}>{code ? 'Back to blocks' : 'Show as code'}</button>
@@ -329,7 +362,7 @@
       </div>
     </section>
 
-    <section class={['right', { talking: below === 'help' || below === 'blocks' }]} aria-label="Game">
+    <section class={['right', { talking: ['help', 'blocks', 'level', 'part'].includes(below) }]} aria-label="Game">
       <div class="card game">
         <div class="row">
           <button class={playing ? '' : 'sun'} onclick={toggle}>{playing ? '■ Stop' : '▶ Play'}</button>
@@ -343,6 +376,7 @@
       <div class="card below">
         <div class="tabs" role="group" aria-label="More">
           <button class="small" aria-pressed={below === 'blocks'} onclick={() => (below = 'blocks')}>New blocks</button>
+          <button class="small" aria-pressed={below === 'level'} onclick={() => (below = 'level')}>Level</button>
           {#if chosen?.about}<button class="small part" aria-pressed={below === 'part'} onclick={() => (below = 'part')}>{chosen.name}</button>{/if}
           <button class="small" aria-pressed={below === 'ideas'} onclick={() => (below = 'ideas')}>Ideas</button>
           <button class="small" aria-pressed={below === 'variables'} onclick={() => (below = 'variables')}>Variables</button>
@@ -351,7 +385,8 @@
         </div>
         <div class="inside">
           {#if below === 'part' && chosen?.about}
-            <PartBox part={chosen} {play} place={spot} locked={playing} onplay={(p) => change(p)} onpick={(p) => (place = p)} onremove={() => remove(chosen!.id)} />
+            {#key chosen.key}<PartBox part={chosen} bind:hulls {play} place={spot} locked={playing} onplay={(p) => change(p)} onpick={(p) => (place = p)} onremove={() => remove(chosen!.id)} />{/key}
+          {:else if below === 'level'}<Level bind:this={level} {m} {play} locked={playing} onplay={(p) => change(p)} onwhole={() => { if (narrow) pane = 'game'; stage?.whole(true) }} />
           {:else if below === 'blocks'}<Features bind:this={features} {m} used={ops} onshow={shown} />
           {:else if below === 'variables'}<VariableList {memory} {play} {live} locked={playing} onplay={(p) => change(p)} onopen={vary} />
           {:else if below === 'help'}<Helper bind:this={helper} {m} seen={() => seen} before={flush} />

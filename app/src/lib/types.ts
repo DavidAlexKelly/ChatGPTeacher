@@ -83,7 +83,9 @@ export interface KidMake {
   make: { idea: string; age: number; experience: 'none' | 'little' | 'lots'; kit: Kit | null }
   /** Their blocks in words, and the ideas in them. */
   blocks: string; ideas: string[]; asks: Feature[]; tools: Tool[]
-  parts: { id: number; wish: { name: string; icon: string; looks: string }; about: About | null; status: BuildStatus; errors: string[] }[]
+  parts: { id: number; wish: { name: string; icon: string; looks: string }; about: About | null; status: BuildStatus; errors: string[]; change: string }[]
+  /** The level in words, and every one they described. */
+  level: string | null; levels: { id: number; who: 'child' | 'helper'; text: string; status: string }[]
   talk: { id: number; who: 'child' | 'helper' | 'app'; said: { text: string; example: string[]; made: string; rev: number; seen: string }; status: 'waiting' | 'shown' | 'flagged' | 'blocked'; reason: string; created: number }[]
 }
 export interface KidDetail {

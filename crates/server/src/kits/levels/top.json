@@ -1,0 +1,293 @@
+{
+ "say": "A walled garden with a pond and two rooms. There's a way round behind the pond.",
+ "level": {
+  "sky": "#9fd8ff",
+  "ground": "#79b86a",
+  "land": [],
+  "surfaces": [
+   {
+    "points": [
+     {
+      "x": -14,
+      "y": -9
+     },
+     {
+      "x": 0,
+      "y": -9
+     },
+     {
+      "x": 4,
+      "y": -5
+     },
+     {
+      "x": 4,
+      "y": 6
+     },
+     {
+      "x": 12,
+      "y": 8
+     }
+    ],
+    "wide": 2.4,
+    "long": 0,
+    "paint": "speckled",
+    "colour": "#d9c28f"
+   },
+   {
+    "points": [
+     {
+      "x": 12,
+      "y": 6
+     }
+    ],
+    "wide": 7,
+    "long": 8,
+    "paint": "tiles",
+    "colour": "#d8cbb5"
+   }
+  ],
+  "water": [
+   {
+    "x": -5,
+    "y": 3,
+    "wide": 9,
+    "long": 7,
+    "height": 0,
+    "colour": "#3aa0d8"
+   }
+  ],
+  "pieces": [
+   {
+    "shape": "block",
+    "x": 0,
+    "y": 12.5,
+    "height": 0,
+    "wide": 38,
+    "long": 1,
+    "tall": 3,
+    "direction": 0,
+    "pattern": "bricks",
+    "colour": "#b5653f",
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "shape": "block",
+    "x": 0,
+    "y": -12.5,
+    "height": 0,
+    "wide": 38,
+    "long": 1,
+    "tall": 3,
+    "direction": 0,
+    "pattern": "bricks",
+    "colour": "#b5653f",
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "shape": "block",
+    "x": -18.5,
+    "y": 0,
+    "height": 0,
+    "wide": 1,
+    "long": 24,
+    "tall": 3,
+    "direction": 0,
+    "pattern": "bricks",
+    "colour": "#b5653f",
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "shape": "block",
+    "x": 18.5,
+    "y": 0,
+    "height": 0,
+    "wide": 1,
+    "long": 24,
+    "tall": 3,
+    "direction": 0,
+    "pattern": "bricks",
+    "colour": "#b5653f",
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "shape": "block",
+    "x": 8.5,
+    "y": 10,
+    "height": 0,
+    "wide": 1,
+    "long": 4,
+    "tall": 3,
+    "direction": 0,
+    "pattern": "stone",
+    "colour": "#a9a9b5",
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "shape": "block",
+    "x": 13.5,
+    "y": 1,
+    "height": 0,
+    "wide": 9,
+    "long": 1,
+    "tall": 3,
+    "direction": 0,
+    "pattern": "stone",
+    "colour": "#a9a9b5",
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "shape": "round",
+    "x": -1,
+    "y": -4,
+    "height": 0,
+    "wide": 2,
+    "long": 2,
+    "tall": 3,
+    "direction": 0,
+    "pattern": "stone",
+    "colour": "#a9a9b5",
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   }
+  ],
+  "scenery": [
+   {
+    "kind": "tree",
+    "x": -14,
+    "y": 6,
+    "wide": 6,
+    "long": 10,
+    "many": 8,
+    "size": 1,
+    "colour": "#3f8f4f",
+    "solid": true
+   },
+   {
+    "kind": "bush",
+    "x": 2,
+    "y": 0,
+    "wide": 30,
+    "long": 20,
+    "many": 12,
+    "size": 1,
+    "colour": "#4f9d55",
+    "solid": false
+   },
+   {
+    "kind": "flower",
+    "x": 0,
+    "y": -2,
+    "wide": 30,
+    "long": 20,
+    "many": 26,
+    "size": 1,
+    "colour": "#ff70a6",
+    "solid": false
+   },
+   {
+    "kind": "rock",
+    "x": -5,
+    "y": 3,
+    "wide": 14,
+    "long": 12,
+    "many": 6,
+    "size": 1,
+    "colour": "#9a9aa8",
+    "solid": false
+   }
+  ]
+ },
+ "things": [
+  {
+   "name": "a",
+   "x": -14,
+   "y": -9,
+   "height": 0,
+   "direction": 0
+  },
+  {
+   "name": "b",
+   "x": -8,
+   "y": -9,
+   "height": 0,
+   "direction": 0
+  },
+  {
+   "name": "b",
+   "x": -4,
+   "y": -9,
+   "height": 0,
+   "direction": 0
+  },
+  {
+   "name": "b",
+   "x": 0,
+   "y": -9,
+   "height": 0,
+   "direction": 0
+  },
+  {
+   "name": "b",
+   "x": 12,
+   "y": 8,
+   "height": 0,
+   "direction": 0
+  },
+  {
+   "name": "b",
+   "x": 14,
+   "y": 8,
+   "height": 0,
+   "direction": 0
+  },
+  {
+   "name": "c",
+   "x": 6,
+   "y": -4,
+   "height": 0,
+   "direction": 0
+  },
+  {
+   "name": "d",
+   "x": 12,
+   "y": 3,
+   "height": 0,
+   "direction": 0
+  }
+ ],
+ "left_out": []
+}

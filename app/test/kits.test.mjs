@@ -90,7 +90,7 @@ function sound(me, skip = [], path = '', depth = 0, seen = new Set()) {
   }
   if (typeof me.x === 'number') assert(Number.isFinite(me.x) && Math.abs(me.x) < 1e9, `${path}x is ${me.x}`)
 }
-const LATER = new Set(['core', 'maker', 'first-person', 'random', 'animate', 'state', 'stage-3d', 'physics-3d'])
+const LATER = new Set(['core', 'maker', 'maker-level', 'first-person', 'random', 'animate', 'state', 'stage-3d', 'physics-3d'])
 test('every kit is tried here', () => {
   const files = readdirSync(new URL('../kits/', import.meta.url)).map((f) => f.replace('.js', ''))
   assert.deepEqual(files.filter((f) => !KITS[f] && !LATER.has(f)), [])

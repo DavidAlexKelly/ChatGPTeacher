@@ -16,8 +16,10 @@
   const given = new Map<string, string>()
 
   const now = () => ({ memory: $state.snapshot(memory), tools: ready(tools), notes: readyNotes(notes) })
+  // Its colours and what it bumps into are in `about`, not in the code.
+  const all_of = (p: Coded) => JSON.stringify([p.about, p.code])
   const give = (p: Coded) => {
-    given.set(p.key, p.code)
+    given.set(p.key, all_of(p))
     try { return [safely(p)] } catch { return [] }
   }
   $effect(() => {
@@ -33,7 +35,7 @@
   })
   $effect(() => {
     const all = parts
-    if (open) untrack(() => { for (const p of all) if (given.get(p.key) !== p.code) for (const g of give(p)) on?.tell('part', { part: g }) })
+    if (open) untrack(() => { for (const p of all) if (given.get(p.key) !== all_of(p)) for (const g of give(p)) on?.tell('part', { part: g }) })
   })
   $effect(() => { const more = { play, ...now() }; if (open) untrack(() => on?.tell('play', more)) })
   $effect(() => { if (open) on?.tell('look', { part, place }) })
@@ -53,6 +55,10 @@
   export const tryOut = (block: string) => on?.tell('try', { block })
   /** Starts or stops hearing what variables are worth. `draft` is one being changed. */
   export const watch = (on_: boolean, draft: Memory | null = null) => { watched = [on_, draft]; if (open) on?.tell('watch', { on: on_, draft }) }
+  /** All of the level at once, until they pick something. */
+  export const whole = (on_: boolean) => on?.tell('whole', { on: on_ })
+  /** Draws round what counts as touching each thing. */
+  export const hulls = (on_: boolean) => on?.tell('hulls', { on: on_ })
   export const zoom = (by: number) => on?.tell('zoom', { by })
 </script>
 

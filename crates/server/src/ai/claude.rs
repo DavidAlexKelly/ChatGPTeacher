@@ -21,6 +21,8 @@ const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const MAX_TOKENS: i64 = 16_000;
 /// A whole project file, plus thinking. Needs streaming.
 const MAX_BUILD_TOKENS: i64 = 128_000;
+/// A whole level, plus thinking.
+const MAX_LEVEL_TOKENS: i64 = 20_000;
 /// One part of a Maker game, plus thinking.
 const MAX_PART_TOKENS: i64 = 48_000;
 
@@ -113,6 +115,7 @@ impl Claude {
         &self,
         system: impl Into<beta::MessageCreateSystem>,
         input: String,
+        max_tokens: i64,
         m: &Meter,
     ) -> AiResult<T>
     where
@@ -123,7 +126,7 @@ impl Claude {
             .client
             .beta()
             .messages()
-            .parse::<T>(self.big(system, messages, MAX_TOKENS))
+            .parse::<T>(self.big(system, messages, max_tokens))
             .await
             .map_err(failed)?;
         m.add(used(MAIN_MODEL, &reply.message.usage));
@@ -275,8 +278,13 @@ fn part_request(job: &PartJob) -> String {
     );
     if !job.current.is_empty() {
         s.push_str(&format!(
-            "\n<the_part_now>\n{}\n</the_part_now>\n<change>Add this, and keep everything else as it is: {}</change>\n<moves_in_use>{}</moves_in_use>",
+            "\n<the_part_now>\n{}\n</the_part_now>\n<change>{}: {}</change>\n<moves_in_use>{}</moves_in_use>",
             job.current,
+            if job.look {
+                "A new look. Change how it looks, its size or what counts as touching it, and keep every move"
+            } else {
+                "A new move. Add this, and keep everything else as it is"
+            },
             esc(&job.change),
             job.used.join(", ")
         ));
@@ -359,6 +367,54 @@ fn blocks_request(job: &BlocksJob) -> String {
     s
 }
 
+/// What the level maker is given.
+fn level_request(job: &LevelJob) -> String {
+    let view = match job.view {
+        View::ThreeD => "3d",
+        View::Side => "side",
+        View::Top => "top",
+    };
+    let mut s = format!(
+        "<view>{view}</view>\n<age>{}</age>\n<game_idea>{}</game_idea>\n<their_things>\n",
+        job.age,
+        esc(&job.idea)
+    );
+    for (name, a) in &job.things {
+        s.push_str(&format!(
+            "{}: {} Size {} × {} × {} (wide, long, tall).{}{}{}\n",
+            esc(name),
+            esc(&a.summary),
+            a.size.wide,
+            a.size.long,
+            a.size.tall,
+            if a.solid { " Solid." } else { "" },
+            if a.falls { " Falls." } else { "" },
+            if a.ground { " A floor." } else { "" },
+        ));
+    }
+    s.push_str("</their_things>\n<things_now>\n");
+    for (name, p) in &job.places {
+        s.push_str(&format!(
+            "{}: x {}, y {}, height {}, direction {}\n",
+            esc(name),
+            p.x,
+            p.y,
+            p.height,
+            p.direction
+        ));
+    }
+    let now = job.level.as_ref().map_or_else(
+        || "flat ground, with nothing on it".into(),
+        |l| serde_json::to_string(l).unwrap_or_default(),
+    );
+    s.push_str(&format!(
+        "</things_now>\n<level_now>{now}</level_now>\n<their_blocks>\n{}</their_blocks>\n<child_wants>{}</child_wants>",
+        esc(&job.game),
+        esc(&job.wanted)
+    ));
+    s
+}
+
 /// What the helper is given.
 fn help_request(job: &HelpJob) -> String {
     let mut s = format!(
@@ -376,9 +432,10 @@ fn help_request(job: &HelpJob) -> String {
         s.push_str(&format!("{}: {}\n", esc(name), esc(&blocks)));
     }
     s.push_str(&format!(
-        "</parts>\n<blocks_they_can_use>\n{}\n</blocks_they_can_use>\n<their_blocks>\n{}</their_blocks>\n<last_time_they_played>\n{}</last_time_they_played>\n<conversation>\n",
+        "</parts>\n<blocks_they_can_use>\n{}\n</blocks_they_can_use>\n<their_blocks>\n{}</their_blocks>\n<level>{}</level>\n<last_time_they_played>\n{}</last_time_they_played>\n<conversation>\n",
         esc(&job.blocks.join("\n")),
         esc(&job.game),
+        esc(&job.level),
         esc(&job.seen)
     ));
     for (child, text) in &job.talk {
@@ -556,7 +613,8 @@ impl Model for Claude {
             esc(&job.idea),
             turned_down(rejected)
         );
-        self.big_json(self.skills.text("kit"), input, m).await
+        self.big_json(self.skills.text("kit"), input, MAX_TOKENS, m)
+            .await
     }
 
     async fn part(&self, job: &PartJob, m: &Meter) -> AiResult<String> {
@@ -574,6 +632,12 @@ impl Model for Claude {
         .await
     }
 
+    async fn level(&self, job: &LevelJob, rejected: Option<&str>, m: &Meter) -> AiResult<Plan> {
+        let system = vec![kept(self.skills.text("levels").to_string())];
+        let input = level_request(job) + &turned_down(rejected);
+        self.big_json(system, input, MAX_LEVEL_TOKENS, m).await
+    }
+
     async fn blocks(
         &self,
         job: &BlocksJob,
@@ -586,12 +650,14 @@ impl Model for Claude {
             self.skills.text("blocks")
         );
         let input = blocks_request(job) + &turned_down(rejected);
-        self.big_json(vec![kept(system)], input, m).await
+        self.big_json(vec![kept(system)], input, MAX_TOKENS, m)
+            .await
     }
 
     async fn help(&self, job: &HelpJob, rejected: Option<&str>, m: &Meter) -> AiResult<Help> {
         let input = help_request(job) + &turned_down(rejected);
-        self.big_json(self.skills.text("helper"), input, m).await
+        self.big_json(self.skills.text("helper"), input, MAX_TOKENS, m)
+            .await
     }
 
     async fn check_maker(&self, what: &str, age: u8, made: &str, m: &Meter) -> AiResult<Verdict> {

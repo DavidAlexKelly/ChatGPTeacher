@@ -11,7 +11,7 @@
 
 use crate::{
     App,
-    ai::{BlocksJob, HelpJob, KitJob, Meter, PartJob, Wanted},
+    ai::{BlocksJob, HelpJob, KitJob, LevelJob, Meter, PartJob, Wanted},
     auth::KidId,
     db,
     error::{Api, ApiError},
@@ -26,6 +26,7 @@ use axum::{
 };
 use club_core::{
     course::Experience,
+    level::{Owned, Plan},
     maker::{self, About, Kit, KitPart, Known, Made, New, Order, Play, Spot, View},
     tools::{Around, FEATURE_TOOLS, MAX_TOOLS, Memo, START_TOOLS, Tool, Toolkit},
 };
@@ -44,7 +45,9 @@ const HELP_TIMEOUT: Duration = Duration::from_secs(90);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const TRIES: u32 = 3;
 const BLOCKS_TIMEOUT: Duration = Duration::from_secs(150);
+const LEVEL_TIMEOUT: Duration = Duration::from_secs(240);
 const DAILY_PARTS: i64 = 40;
+const DAILY_LEVELS: i64 = 30;
 const DAILY_FEATURES: i64 = 40;
 const KEEP_SAVES: i64 = 20;
 const TALK_SENT: usize = 12;
@@ -65,6 +68,9 @@ pub fn routes() -> Router<App> {
         .route("/part/{id}", get(part))
         .route("/checked/{id}", post(checked))
         .route("/again/{id}", post(again))
+        .route("/change/{id}", post(change))
+        .route("/undo/{id}", post(undo))
+        .route("/level", post(new_level))
         .route("/remove/{id}", post(remove))
         .route("/say", post(say))
         .route("/keep", post(keep))
@@ -128,8 +134,16 @@ pub struct Part {
     pub id: i64,
     pub make: i64,
     pub wish: KitPart,
-    /// A new block being added. Empty while the part itself is being made.
+    /// A new move or look on its way. Empty while the part itself is being made.
     pub change: String,
+    /// `change` is about how it looks or what counts as touching it.
+    pub look: bool,
+    /// How it was before its newest look, so that it can be put back.
+    #[serde(skip)]
+    pub before: String,
+    /// The version that brought its newest look. Colours the child picked for
+    /// an earlier one don't count any more.
+    pub styled: i64,
     /// What the child has now, and what's being tested. In the AI's format.
     #[serde(skip)]
     pub made: String,
@@ -152,8 +166,7 @@ impl Part {
     }
 }
 
-const PART: &str =
-    "SELECT id, make_id, wish, change, made, draft, status, tries, errors, version FROM parts";
+const PART: &str = "SELECT id, make_id, wish, change, made, draft, status, tries, errors, version, look, before, styled FROM parts";
 
 fn part_row(r: &Row) -> rusqlite::Result<(Part, String)> {
     let errors: String = r.get(8)?;
@@ -175,6 +188,9 @@ fn part_row(r: &Row) -> rusqlite::Result<(Part, String)> {
             tries: r.get(7)?,
             errors: serde_json::from_str(&errors).unwrap_or_default(),
             version: r.get(9)?,
+            look: r.get(10)?,
+            before: r.get(11)?,
+            styled: r.get(12)?,
         },
         r.get(2)?,
     ))
@@ -199,8 +215,8 @@ pub fn parts(c: &Connection, make: i64) -> Api<Vec<Part>> {
 
 fn save_part(c: &Connection, p: &Part) -> Api<()> {
     c.execute(
-        "UPDATE parts SET wish=?2, change=?3, made=?4, draft=?5, status=?6, tries=?7, errors=?8, version=?9 WHERE id=?1",
-        params![p.id, serde_json::to_string(&p.wish)?, p.change, p.made, p.draft, p.status, p.tries, serde_json::to_string(&p.errors)?, p.version],
+        "UPDATE parts SET wish=?2, change=?3, made=?4, draft=?5, status=?6, tries=?7, errors=?8, version=?9, look=?10, before=?11, styled=?12 WHERE id=?1",
+        params![p.id, serde_json::to_string(&p.wish)?, p.change, p.made, p.draft, p.status, p.tries, serde_json::to_string(&p.errors)?, p.version, p.look, p.before, p.styled],
     )?;
     Ok(())
 }
@@ -1024,6 +1040,7 @@ pub fn view(c: &Connection, id: i64, m: &Make) -> Api<Value> {
                 "id": p.id, "key": p.key(), "name": p.wish.name, "icon": p.wish.icon,
                 "looks": p.wish.looks, "places": p.wish.places, "status": p.status,
                 "tries": p.tries, "version": p.version, "changing": !p.change.is_empty(),
+                "change": if p.look { p.change.as_str() } else { "" }, "styled": p.styled, "undo": !p.before.is_empty(),
                 "about": p.about(),
             })
         })
@@ -1048,7 +1065,7 @@ pub fn view(c: &Connection, id: i64, m: &Make) -> Api<Value> {
         .collect::<Result<_, _>>()?;
     Ok(json!({
         "id": id, "title": m.title(), "idea": m.idea, "stage": m.stage, "kit": m.kit,
-        "rev": rev, "tools": show_tools(&tools(c, id)?), "asks": asks, "notes": notes(c, id)?, "parts": shown, "to_check": to_check, "saves": saves,
+        "rev": rev, "tools": show_tools(&tools(c, id)?), "asks": asks, "notes": notes(c, id)?, "parts": shown, "to_check": to_check, "saves": saves, "level": level_view(c, id)?,
         "thinking": talk.iter().any(|t| t.status == "waiting"),
         "talk": talk.iter().filter(|t| matches!(t.status.as_str(), "shown" | "waiting"))
             .map(|t| json!({"id": t.id, "who": t.who, "text": t.said.text, "example": t.said.example, "made": t.said.made}))
@@ -1326,19 +1343,32 @@ async fn checked(
             tracing::info!("part {id} failed its test run: {errors:?}");
             return problem(c, &mut p, errors);
         }
+        // A look can be undone. Once it has learned a move that can't be, or
+        // the move would go too.
+        p.before = match p.look {
+            true => dressed(c, &p)?,
+            false => String::new(),
+        };
         p.made = std::mem::take(&mut p.draft);
         p.version += 1;
+        if p.look {
+            p.styled = p.version;
+        }
         p.status = "ready".into();
         p.errors.clear();
         if !p.change.is_empty() {
-            let text = format!(
-                "{} can do something new: {}. Its block is under Actions.",
-                p.wish.name,
-                p.change.trim_end_matches('.')
-            );
+            let change = p.change.trim_end_matches('.');
+            let text = match p.look {
+                true => format!("I changed {}: {change}.", p.wish.name),
+                false => format!(
+                    "{} can do something new: {change}. Its block is under Actions.",
+                    p.wish.name
+                ),
+            };
             tell(c, p.make, &text)?;
         }
         p.change.clear();
+        p.look = false;
         save_part(c, &p)
     })?;
     app.changed(kid);
@@ -1366,13 +1396,324 @@ fn problem(c: &Connection, p: &mut Part, errors: Vec<String>) -> Api<()> {
         p.status = "ready".into();
         p.draft.clear();
         p.change.clear();
-        let text = format!(
-            "I couldn't teach {} that, so it's just as it was.",
-            p.wish.name
-        );
+        let text = match std::mem::take(&mut p.look) {
+            true => format!(
+                "I couldn't change {} like that, so it's just as it was.",
+                p.wish.name
+            ),
+            false => format!(
+                "I couldn't teach {} that, so it's just as it was.",
+                p.wish.name
+            ),
+        };
         tell(c, p.make, &text)?;
     }
     save_part(c, p)
+}
+
+/// A part as it looks in the game now, in the colours the child picked.
+fn dressed(c: &Connection, p: &Part) -> Api<String> {
+    let play = play_of(c, p.make)?.0;
+    let Some(look) = play.looks.get(&p.key()) else {
+        return Ok(p.made.clone());
+    };
+    let Ok((mut about, code)) = maker::read_part(&p.made) else {
+        return Ok(p.made.clone());
+    };
+    if look.style.unwrap_or(0) >= p.styled {
+        for (name, colour) in &mut about.colours {
+            if let Some(mine) = look.colours.get(name) {
+                colour.clone_from(mine);
+            }
+        }
+    }
+    Ok(format!(
+        "<about>\n{}\n</about>\n<code>\n{code}\n</code>",
+        serde_json::to_string_pretty(&about)?
+    ))
+}
+
+/// Puts a change to a part that's working on the list.
+fn change_part(c: &Connection, kid: i64, mut p: Part, what: &str, look: bool) -> Api<()> {
+    count_job(c, kid)?;
+    p.status = "writing".into();
+    p.change = what.trim().into();
+    p.look = look;
+    p.tries = 0;
+    p.errors.clear();
+    p.draft.clear();
+    save_part(c, &p)
+}
+
+#[derive(Deserialize)]
+struct Wish {
+    text: String,
+}
+
+/// The child described how a part should look, or what should count as touching
+/// it.
+async fn change(
+    State(app): State<App>,
+    KidId(kid): KidId,
+    Path(id): Path<i64>,
+    Json(b): Json<Wish>,
+) -> Api<Json<Value>> {
+    let text = described(&b.text)?;
+    screen(&app, kid, text)?;
+    app.db.tx(|c| {
+        need_turns_left(c, kid)?;
+        let p = kids_part(c, kid, id)?;
+        if p.status != "ready" {
+            return Err(ApiError::bad("Wait until it's ready first."));
+        }
+        change_part(c, kid, p, text, true)
+    })?;
+    app.changed(kid);
+    answer(&app, kid)
+}
+
+/// What a child wrote about something they'd like.
+fn described(text: &str) -> Api<&str> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(ApiError::bad("Describe what you'd like first."));
+    }
+    if text.chars().count() > 600 {
+        return Err(ApiError::bad(
+            "That's a lot at once. Keep the most important parts.",
+        ));
+    }
+    Ok(text)
+}
+
+/// Swaps a part with how it was before its newest look, and back again.
+async fn undo(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -> Api<Json<Value>> {
+    app.db.tx(|c| {
+        need_active(c, kid)?;
+        let mut p = kids_part(c, kid, id)?;
+        if p.status != "ready" || p.before.is_empty() {
+            return Ok(());
+        }
+        let now = dressed(c, &p)?;
+        p.made = std::mem::replace(&mut p.before, now);
+        p.version += 1;
+        p.styled = p.version;
+        save_part(c, &p)
+    })?;
+    app.changed(kid);
+    answer(&app, kid)
+}
+
+// ---- levels ----
+
+/// A level they described: `waiting`, `ready`, `stuck` or `flagged`.
+struct Laid {
+    id: i64,
+    who: String,
+    text: String,
+    status: String,
+    plan: Option<Plan>,
+}
+
+fn levels(c: &Connection, make: i64) -> Api<Vec<Laid>> {
+    let mut q =
+        c.prepare("SELECT id, who, text, status, doc FROM levels WHERE make_id=?1 ORDER BY id")?;
+    let rows: Vec<(Laid, String)> = q
+        .query_map([make], |r| {
+            Ok((
+                Laid {
+                    id: r.get(0)?,
+                    who: r.get(1)?,
+                    text: r.get(2)?,
+                    status: r.get(3)?,
+                    plan: None,
+                },
+                r.get(4)?,
+            ))
+        })?
+        .collect::<Result<_, _>>()?;
+    rows.into_iter()
+        .map(|(mut l, doc)| {
+            l.plan = serde_json::from_str(&doc)?;
+            Ok(l)
+        })
+        .collect()
+}
+fn owned<'a>(parts: &'a [Part], play: &Play) -> Vec<Owned<'a>> {
+    parts
+        .iter()
+        .filter(|p| !p.made.is_empty())
+        .map(|p| Owned {
+            key: p.key(),
+            name: &p.wish.name,
+            there: play.places.iter().any(|a| a.part == p.key()),
+        })
+        .collect()
+}
+/// The newest one, with where their things go. The app puts it in the game.
+fn level_view(c: &Connection, make: i64) -> Api<Value> {
+    let Some(l) = levels(c, make)?.pop() else {
+        return Ok(Value::Null);
+    };
+    let all = parts(c, make)?;
+    let mut v = json!({"id": l.id, "text": l.text, "status": l.status});
+    if let Some(p) = l.plan {
+        v["say"] = json!(p.say);
+        v["places"] = json!(p.places(l.id, &owned(&all, &Play::default())));
+        v["left_out"] = all
+            .iter()
+            .filter(|a| {
+                p.left_out
+                    .iter()
+                    .any(|n| n.trim().eq_ignore_ascii_case(a.wish.name.trim()))
+            })
+            .map(|a| a.key())
+            .collect();
+        v["level"] = json!(p.level);
+    }
+    Ok(v)
+}
+fn add_level(c: &Connection, kid: i64, make: i64, who: &str, text: &str) -> Api<Result<(), ()>> {
+    let today: i64 = c.query_row(
+        "SELECT count(*) FROM levels l JOIN makes m ON m.id=l.make_id WHERE m.kid_id=?1 AND l.created>?2",
+        params![kid, db::now() - db::DAY],
+        |r| r.get(0),
+    )?;
+    if today >= DAILY_LEVELS {
+        return Ok(Err(()));
+    }
+    c.execute(
+        "INSERT INTO levels(make_id, who, text, created) VALUES(?1,?2,?3,?4)",
+        params![make, who, text.trim(), db::now()],
+    )?;
+    Ok(Ok(()))
+}
+
+#[derive(Deserialize)]
+struct Lay {
+    make: i64,
+    text: String,
+}
+
+/// The child described a level, or a change to the one they have.
+async fn new_level(
+    State(app): State<App>,
+    KidId(kid): KidId,
+    Json(b): Json<Lay>,
+) -> Api<Json<Value>> {
+    let text = described(&b.text)?;
+    screen(&app, kid, text)?;
+    app.db.tx(|c| {
+        need_turns_left(c, kid)?;
+        let m = kids_make(c, kid, b.make)?;
+        if m.stage != Stage::Making {
+            return Err(ApiError::bad("Pick your parts first."));
+        }
+        if levels(c, b.make)?.iter().any(|l| l.status == "waiting") {
+            return Err(ApiError::bad("Wait for the last level first."));
+        }
+        if !parts(c, b.make)?.iter().any(|p| !p.made.is_empty()) {
+            return Err(ApiError::bad("Wait until your things are ready."));
+        }
+        add_level(c, kid, b.make, "child", text)?.map_err(|()| {
+            ApiError::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "That's a lot of levels for one day! See what you can make with this one, and ask for more tomorrow.",
+            )
+        })
+    })?;
+    app.changed(kid);
+    answer(&app, kid)
+}
+
+/// Lays out the level that's waiting. The app shows nothing until it's checked.
+async fn lay_out(app: &App, kid: i64, id: i64) -> Api<()> {
+    let Some((job, laid, names)) = app.db.tx(|c| {
+        let (_, make) = make_of(c, id)?;
+        let Some(laid) = levels(c, id)?.into_iter().rfind(|l| l.status == "waiting") else {
+            return Ok(None);
+        };
+        let all = parts(c, id)?;
+        let play = play_of(c, id)?.0;
+        let named = |key: &str| {
+            all.iter()
+                .find(|p| p.key() == key)
+                .map(|p| p.wish.name.clone())
+        };
+        let job = LevelJob {
+            idea: make.idea.clone(),
+            age: make.age,
+            view: make.kit.as_ref().map_or(View::Top, |k| k.view),
+            things: all
+                .iter()
+                .filter_map(|p| Some((p.wish.name.clone(), p.about()?)))
+                .collect(),
+            places: play
+                .places
+                .iter()
+                .filter_map(|p| Some((named(&p.part)?, p.clone())))
+                .collect(),
+            level: play.level.clone(),
+            game: in_words(c, id)?.0,
+            wanted: laid.text.clone(),
+        };
+        let names: Vec<(String, String, bool)> = owned(&all, &play)
+            .into_iter()
+            .map(|o| (o.key, o.name.to_string(), o.there))
+            .collect();
+        Ok(Some((job, laid, names)))
+    })?
+    else {
+        return Ok(());
+    };
+    let m = Meter::default();
+    let (fine, plan) = tokio::join!(safe(app, kid, &laid.text, &m), async {
+        let owned: Vec<Owned> = names
+            .iter()
+            .map(|(key, name, there)| Owned {
+                key: key.clone(),
+                name,
+                there: *there,
+            })
+            .collect();
+        let mut why: Option<String> = None;
+        for _ in 0..TRIES {
+            let asked = app.model.level(&job, why.as_deref(), &m);
+            let Some(plan) = ask("level", LEVEL_TIMEOUT, asked).await else {
+                continue;
+            };
+            if let Err(e) = plan.check(job.view, &owned) {
+                tracing::info!("level {} needs another try: {e}", laid.id);
+                why = Some(e.0);
+                continue;
+            }
+            let words = serde_json::to_string(&plan).unwrap_or_default();
+            let what = format!(
+                "a level for a game. The child asked for: {}",
+                crate::ai::esc(&laid.text)
+            );
+            match turned_down(app, &what, job.age, &words, &m).await {
+                None => return Some(plan),
+                Some(e) => why = Some(e),
+            }
+        }
+        None
+    });
+    pay(app, kid, &m)?;
+    let fine = fine?;
+    let plan = plan.filter(|_| fine == Some(true));
+    let status = match (fine, &plan) {
+        (Some(false), _) => "flagged",
+        (_, Some(_)) => "ready",
+        _ => "stuck",
+    };
+    app.db.tx(|c| {
+        c.execute(
+            "UPDATE levels SET status=?2, doc=?3 WHERE id=?1",
+            params![laid.id, status, serde_json::to_string(&plan)?],
+        )?;
+        Ok(())
+    })
 }
 
 async fn again(State(app): State<App>, KidId(kid): KidId, Path(id): Path<i64>) -> Api<Json<Value>> {
@@ -1465,6 +1806,13 @@ async fn restore(
                 .is_some_and(|n| n.parse::<i64>().is_ok())
         };
         play.prune(&|op| !made(op) || have.contains(op));
+        // A level made since would go straight back in.
+        play.levelled = levels(c, make)?
+            .iter()
+            .filter(|l| l.status != "waiting")
+            .map(|l| l.id)
+            .max()
+            .unwrap_or(0);
         save_play(c, make, &play)
     })?;
     crate::kid::view(&app, kid)
@@ -1563,6 +1911,7 @@ enum Job {
     Part(i64),
     Help(i64),
     Blocks(i64),
+    Level(i64),
 }
 
 /// What's being worked on right now.
@@ -1602,6 +1951,9 @@ fn waiting(c: &Connection, kid: i64) -> Api<Vec<Job>> {
         if features(c, id)?.iter().any(|f| f.status == "waiting") {
             jobs.push(Job::Blocks(id));
         }
+        if levels(c, id)?.iter().any(|l| l.status == "waiting") {
+            jobs.push(Job::Level(id));
+        }
     }
     Ok(jobs)
 }
@@ -1630,6 +1982,7 @@ pub fn kick(app: &App, kid: i64) {
                 Job::Part(id) => write(&app, kid, id).await,
                 Job::Help(id) => help(&app, kid, id).await,
                 Job::Blocks(id) => make_blocks(&app, kid, id).await,
+                Job::Level(id) => lay_out(&app, kid, id).await,
             };
             drop(guard);
             match done {
@@ -1739,8 +2092,12 @@ async fn write(app: &App, kid: i64, id: i64) -> Api<()> {
                 .filter(|o| o.id != id)
                 .map(|o| o.wish.name.clone())
                 .collect(),
-            current: p.made.clone(),
+            current: match p.look {
+                true => dressed(c, &p)?,
+                false => p.made.clone(),
+            },
             change: p.change.clone(),
+            look: p.look,
             // What the child wrote may already use any of these.
             used: p
                 .about()
@@ -1770,6 +2127,7 @@ async fn write(app: &App, kid: i64, id: i64) -> Api<()> {
                 ));
             };
             let fits = maker::read_part(&text).and_then(|(about, _)| match now.about() {
+                Some(old) if job.look => about.same_moves(&old),
                 Some(old) => about.still_has(&old, &job.used.iter().cloned().collect()),
                 None => about.starts_small(),
             });
@@ -1859,6 +2217,10 @@ async fn help(app: &App, kid: i64, id: i64) -> Api<()> {
             parts,
             blocks: tools(c, id)?.into_iter().map(|t| t.tool.says).collect(),
             game: in_words(c, id)?.0,
+            level: play_of(c, id)?
+                .0
+                .level
+                .map_or_else(|| "flat ground".into(), |l| l.tell()),
             seen: ask.said.seen.clone(),
             asked: asked(&talk),
             talk: sent[sent.len().saturating_sub(TALK_SENT)..].to_vec(),
@@ -1959,6 +2321,12 @@ fn order(c: &Connection, kid: i64, make: i64, o: &Order) -> Api<Result<String, (
         add_feature(c, make, "helper", feature, 0)?;
         return Ok(Ok("blocks".into()));
     }
+    if o.what == New::Level {
+        if levels(c, make)?.iter().any(|l| l.status == "waiting") {
+            return Ok(Ok(String::new()));
+        }
+        return Ok(add_level(c, kid, make, "helper", &o.does)?.map(|()| "a level".into()));
+    }
     if jobs_today(c, kid)? >= DAILY_PARTS {
         return Ok(Err(()));
     }
@@ -1978,22 +2346,17 @@ fn order(c: &Connection, kid: i64, make: i64, o: &Order) -> Api<Result<String, (
         return Ok(Ok(wish.name));
     }
     let all = parts(c, make)?;
-    let Some(mut p) = all
+    let Some(p) = all
         .into_iter()
         .find(|p| p.wish.name.trim().eq_ignore_ascii_case(o.part.trim()))
     else {
         return Ok(Ok(String::new()));
     };
+    let name = p.wish.name.clone();
     if p.status == "ready" {
-        count_job(c, kid)?;
-        p.status = "writing".into();
-        p.change = o.does.clone();
-        p.tries = 0;
-        p.errors.clear();
-        p.draft.clear();
-        save_part(c, &p)?;
+        change_part(c, kid, p, &o.does, o.what == New::Look)?;
     }
-    Ok(Ok(p.wish.name))
+    Ok(Ok(name))
 }
 
 // ---- for mentors ----
@@ -2016,6 +2379,11 @@ pub fn detail(c: &Connection, kid: i64, with_files: bool) -> Api<Vec<Value>> {
             "id": id, "opened": opened, "title": m.title(), "make": m, "blocks": words, "ideas": ideas,
             "parts": shown, "talk": talk(c, id)?, "asks": features(c, id)?, "tools": show_tools(&tools(c, id)?),
         });
+        v["level"] = json!(play_of(c, id)?.0.level.map(|l| l.tell()));
+        v["levels"] = levels(c, id)?
+            .iter()
+            .map(|l| json!({"id": l.id, "who": l.who, "text": l.text, "status": l.status}))
+            .collect();
         if with_files {
             v["notes"] = json!(notes(c, id)?);
             v["play"] = json!(play_of(c, id)?.0);

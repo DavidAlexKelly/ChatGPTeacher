@@ -9,7 +9,8 @@ use crate::db::Turn;
 use async_trait::async_trait;
 use club_core::{
     course::{Course, Lesson},
-    maker::{About, Help, Kit, View},
+    level::{Level, Plan, Thing},
+    maker::{About, Help, Kit, Place, View},
     tools::{Tool, Toolkit},
 };
 use std::{
@@ -80,13 +81,31 @@ pub struct PartJob {
     pub others: Vec<String>,
     /// The part as it is now, when it's being changed.
     pub current: String,
-    /// The new thing it should do.
+    /// The new thing it should do, or how it should look.
     pub change: String,
+    /// `change` is about its looks, its shape or what counts as touching it.
+    pub look: bool,
     /// Its blocks that the child is using.
     pub used: Vec<String>,
     /// The last try, and what went wrong with it.
     pub failed: String,
     pub errors: Vec<String>,
+}
+
+/// Maker: a level, or a change to the one there is.
+#[derive(Debug, Clone)]
+pub struct LevelJob {
+    pub idea: String,
+    pub age: u8,
+    pub view: View,
+    /// The child's things that are ready.
+    pub things: Vec<(String, About)>,
+    /// Where they are now, by name.
+    pub places: Vec<(String, Place)>,
+    pub level: Option<Level>,
+    /// What the child has joined up so far, in words.
+    pub game: String,
+    pub wanted: String,
 }
 
 /// Maker: blocks for something a child would like in their game.
@@ -136,6 +155,8 @@ pub struct HelpJob {
     pub blocks: Vec<String>,
     /// The child's blocks, in words.
     pub game: String,
+    /// What the level is like, in words.
+    pub level: String,
     /// What happened when they last played it.
     pub seen: String,
     /// The conversation so far, oldest first. True for the child.
@@ -217,6 +238,7 @@ pub trait Model: Send + Sync {
     async fn kit(&self, job: &KitJob, rejected: Option<&str>, m: &Meter) -> AiResult<Kit>;
     /// The part maker's raw text.
     async fn part(&self, job: &PartJob, m: &Meter) -> AiResult<String>;
+    async fn level(&self, job: &LevelJob, rejected: Option<&str>, m: &Meter) -> AiResult<Plan>;
     async fn blocks(&self, job: &BlocksJob, rejected: Option<&str>, m: &Meter)
     -> AiResult<Toolkit>;
     async fn help(&self, job: &HelpJob, rejected: Option<&str>, m: &Meter) -> AiResult<Help>;
