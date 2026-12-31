@@ -41,6 +41,8 @@ Everything is measured in steps. 0, 0 is the middle, and nothing may be further 
 | `side` | right | **up**. 0 is ordinary ground | always 0. `long` and depth don't matter: use 1 |
 | `top` | right | away | always 0. There's no up, so leave `land` empty and don't use ramps |
 
+In `top`, the ground is seen straight down, but the library's things show their fronts too, so a tall one reaches up the screen over what's behind it. A house covers about 5 steps behind it. Keep doors, prizes and paths in front of tall things (a lower `y`), not close behind them.
+
 `direction` is in degrees: 0 is away or up, 90 is right, 270 is left.
 
 ## The parts of a level
@@ -51,7 +53,7 @@ Everything is measured in steps. 0, 0 is the middle, and nothing may be further 
 - **`surfaces`** are painted on the ground: paths, roads, sand, snow, grass of another colour. Two or more points make a path through them. For a bend, use a point every few steps. One point makes an oval patch.
 - **`water`** is a flat sheet, for water, lava or slime. Dig a valley or pit in `land` first, and put its top a little below 0.
 - **`objects`** puts one thing from the library, or from `custom`, in an exact spot. Leave `wide`, `long` and `tall` at 0, `size` at 1, and `colour`, `trim` and `style` empty for the usual one, and change only what matters. `trim` is its second colour, such as a roof.
-  - `direction` is where its front is. 180 faces the player at the start, and suits most buildings. In `side`, everything faces the player except what goes `along`.
+  - `direction` is where its front is. 180 faces the player at the start, and suits most buildings, people, animals and signs. In `side`, everything faces the player except what goes `along`.
   - `repeat` makes copies in a row: a street of lamps is one lamp with `times` 6 and `y` 8. With just one, `times` is 1 and the rest are 0.
   - `solid` is true for what they should bump into or stand on. In `side`, make it false for anything that's only behind them, such as a house, or it blocks the way.
   - A `bridge` and a `dock` rest on the land at their two ends, so leave `height` at 0 and make them longer than the gap. A `castle`, `fort`, `room` and `maze` are open, and things can go inside. A `castle_gate`, `arch`, `tunnel` and `rock_arch` can be gone through. In `3d`, `stairs` and `ramp` go up towards their `direction`.

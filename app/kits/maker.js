@@ -402,12 +402,20 @@ function make2d(home, kit) {
         const low = Math.floor(eye.y - h / scale / 2) - 1
         for (let x = from; X(x) < w; x++) for (let y = low; Y(y) > 0; y++) if ((x + y) % 2 === 0) pen.fillRect(X(x), Y(y) - scale, scale, scale)
       }
-      if (here) drawFlat(pen, here, { X, Y, scale, w, h })
-      for (const it of [...all].sort((a, b) => Number(!!b.kind.about.ground) - Number(!!a.kind.about.ground))) {
-        if (!it.me.visible) continue
+      const things = all.filter((it) => it.me.visible).map((it) => {
         const { me, was } = it
         const spin = ((me.direction - was.direction + 540) % 360) - 180
-        paint(pen, it, X(was.x + (me.x - was.x) * part), Y(was.y + (me.y - was.y) * part), was.direction + spin * part)
+        const [x, y] = [was.x + (me.x - was.x) * part, was.y + (me.y - was.y) * part]
+        const { wide, long } = it.kind.about.size
+        return { x, y, r: Math.min(wide, long) * me.size * 0.4, ground: !!it.kind.about.ground, draw: () => paint(pen, it, X(x), Y(y), was.direction + spin * part) }
+      })
+      const [floors, rest] = [things.filter((t) => t.ground), things.filter((t) => !t.ground)]
+      const drawAll = (some) => { for (const t of some) t.draw() }
+      if (here && !side) drawFlat(pen, here, { X, Y, scale, w, h, things: rest, floors: () => drawAll(floors) })
+      else {
+        if (here) drawFlat(pen, here, { X, Y, scale, w, h })
+        drawAll(floors)
+        drawAll(rest)
       }
       if (still && view.hulls) {
         pen.strokeStyle = '#00d5ff'

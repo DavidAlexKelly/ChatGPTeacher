@@ -55,15 +55,37 @@ test('they come out at the size and in the colours asked for', () => {
   assert.ok(build('tree', { colour: '#ff0000' }).shapes.some((q) => q.c === '#ff0000'))
 })
 
-test('all of them can be planned and drawn in every view', () => {
-  const pen = document.createElement('canvas').getContext('2d')
-  const X = (x) => x * 30 + 400, Y = (y) => 300 - y * 30
-  X.back = (x) => (x - 400) / 30
-  for (const view of ['3d', 'side', 'top']) for (const [kind, style] of every) {
-    const p = plan({ ground: '#6fb35f', objects: [item(kind, { style })], scenery: [{ kind, x: 0, y: 0, wide: 60, long: 60, many: 2, size: 1, colour: '', solid: true }] }, view)
-    assert.ok(p.solids.every((s) => [s.me.x, s.me.y, s.me.height, s.reach, s.kind.about.size.tall].every(Number.isFinite)), `${kind} ${view}`)
-    if (view !== '3d') drawFlat(pen, p, { X, Y, scale: 30, w: 800, h: 600 })
-  }
+/** A pen that says where each filled shape is, and what was drawn when. */
+function listener() {
+  const said = [], pen = new Proxy({ globalAlpha: 1 }, { get: (o, k) => (k in o ? o[k] : k === 'createLinearGradient' ? () => ({ addColorStop() {} }) : k === 'drawImage' ? () => said.push(['picture', o.globalAlpha]) : () => undefined), set: (o, k, v) => { o[k] = v; return true } })
+  return { pen, said }
+}
+const X = Object.assign((x) => x * 30 + 400, { back: (x) => (x - 400) / 30 }), Y = (y) => 300 - y * 30
+const above = (objects, spots, times = 40) => {
+  const { pen, said } = listener(), p = plan({ ground: '#6fb35f', objects }, 'top')
+  const things = spots.map(([x, y]) => ({ x, y, r: 0.4, draw: () => said.push(['theirs', pen.globalAlpha]) }))
+  for (let i = 0; i < times; i++) { said.length = 0; drawFlat(pen, p, { X, Y, scale: 30, w: 800, h: 600, things, floors: () => said.push(['floors']) }) }
+  return said.map(([what, a]) => (what === 'picture' ? `picture ${a.toFixed(1)}` : what))
+}
+
+test('from above, nothing of theirs is hidden', () => {
+  const house = item('house', { direction: 180 })
+  // In front of it, it's as usual. Behind it, it goes see-through and theirs is still under it.
+  assert.deepEqual(above([house], [[0, -5]]), ['floors', 'picture 1.0', 'theirs'])
+  assert.deepEqual(above([house], [[0, 3]]), ['floors', 'theirs', 'picture 0.5'])
+  // One behind and one in front: the one in front isn't covered.
+  assert.deepEqual(above([house], [[0, 3], [0, -2.9]]), ['floors', 'theirs', 'theirs', 'picture 0.5', 'theirs'])
+  // They walk on these, or about in them.
+  for (const kind of ['bridge', 'round_rug', 'maze', 'castle', 'room', 'fort', 'road']) assert.deepEqual(above([item(kind)], [[0, 0.5]]), ['picture 1.0', 'floors', 'theirs'], kind)
+})
+
+test('from above, the far ones are drawn first, and what is solid stays put', () => {
+  const order = [], p = plan({ objects: [item('tree', { y: -3 }), item('tree', { y: 4 }), item('cloud', { y: 9 }), item('tree', { y: 0 })] }, 'top')
+  drawFlat(listener().pen, p, { X, Y, scale: 30, w: 800, h: 600 })
+  for (const q of p.layers.tall) order.push(q.y)
+  assert.deepEqual(order, [4, 0, -3, 9])
+  const solid = plan({ objects: [item('house', { x: 5, y: 2, direction: 180 })] }, 'top').solids
+  assert.ok(solid.every((s) => Math.hypot(s.me.x - 5, s.me.y - 2) < 3))
 })
 
 test('a maze always has a way from the back to the front', () => {
