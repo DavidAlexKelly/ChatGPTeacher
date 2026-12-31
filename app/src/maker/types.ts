@@ -2,9 +2,12 @@ export type View = '3d' | 'side' | 'top'
 export interface Block { id: string; op: string; with?: Record<string, Value>; sub?: Record<string, Block[]> }
 export type Value = string | number | boolean | Block
 export interface Stack { x: number; y: number; blocks: Block[] }
-export interface Place { id: string; part: string; x: number; y: number; direction: number }
+export interface Place { id: string; part: string; x: number; y: number; /** Above the land, in 3D. */ height?: number; direction: number }
 export interface Named { id: string; name: string }
-export interface Look { colours?: Record<string, string>; size?: number }
+/** `style` is the part's `styled` that these colours were picked for. */
+export interface Look { colours?: Record<string, string>; size?: number; style?: number }
+/** The land, scenery and solid pieces. The same as `Level` in crates/core/src/level.rs. Only the engine looks inside. */
+export type Level = Record<string, unknown>
 export interface Setting { start?: number; show?: boolean }
 /** What a variable can hold. `ask` is yes or no. */
 export type Holds = 'number' | 'words' | 'ask'
@@ -28,6 +31,12 @@ export interface Play {
   placed: string[]
   board: Stack[]
   tricks: Named[]; looks: Record<string, Look>; memory: Record<string, Setting>; variables: Variable[]; done: number[]
+  /** Nothing is flat ground. */
+  level?: Level
+  /** The newest level that has been put in once, so it isn't again. */
+  levelled: number
+  /** How it was before the newest level. */
+  before?: { level: Level | null; places: Place[] }
 }
 /** A gap in a block the AI made. */
 export interface Slot { name: string; takes: 'thing' | 'number' | 'choice'; start: string; options: string[] }
@@ -58,13 +67,17 @@ export interface Part {
   id: number; key: string; name: string; icon: string; looks: string; places: Omit<Place, 'id' | 'part'>[]
   status: PartStatus; tries: number; version: number
   /** It works already, and is getting something new. */
-  changing: boolean; about: About | null
+  changing: boolean; /** The look on its way, in the child's words. */ change: string
+  /** Goes up with each new look. */ styled: number; /** It can be put back how it was. */ undo: boolean
+  about: About | null
 }
 export interface Kit { title: string; view: View; sky: string; ground: string; parts: { name: string; icon: string; looks: string }[]; ideas: string[] }
 export interface Make {
   id: number; title: string; idea: string; stage: 'thinking' | 'stuck' | 'choosing' | 'making'; kit: Kit | null; rev: number
   parts: Part[]; to_check: { id: number; tries: number }[]; saves: { id: number; created: number }[]
   thinking: boolean
+  /** The newest level they described. */
+  level: { id: number; text: string; status: 'waiting' | 'ready' | 'stuck' | 'flagged'; say?: string; places?: Place[]; level?: Level; left_out?: string[] } | null
   tools: Tool[]; asks: Feature[]; notes: Note[]
   talk: { id: number; who: 'child' | 'helper' | 'app'; text: string; example: string[]; made: string }[]
 }

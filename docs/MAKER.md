@@ -72,7 +72,7 @@ They're listed in `app/src/maker/blocks.json`, which the app, the server and the
 1. The child presses "+ Describe a feature" and writes what they want.
 2. The AI sees their things, their blocks and what the game remembers. It splits the feature into small pieces, makes a block for each one that's missing, and points at the ones they have already. If it can't tell what they mean, it asks.
 3. The server holds each block to the rules, then the checker AI reads it all. Nothing unchecked reaches the child.
-4. The app rehearses each block out of sight, with every kind of thing in every slot. It must do something you can see, hear or count. What breaks goes back to the AI, up to three tries, and a block that never works is left out.
+4. The app rehearses each block out of sight, with every kind of thing in every slot. It must do something you can see or count. What breaks goes back to the AI, up to three tries, and a block that never works is left out.
 5. The blocks join the child's own for good. Nothing on their board changes.
 
 **A new game starts with a few** (5 to 8), chosen to suit the idea. The ready-made kits have theirs already, from the 30 written by hand in `crates/server/src/kits/blocks.json`. The AI sees those as examples.
@@ -95,6 +95,22 @@ The steps are listed in `app/src/maker/steps.json`, which the app and the server
 What the AI's blocks keep, such as health, is listed too, under "From your blocks". The child can change where those start and whether they're on screen. The AI is told about the child's variables, so its blocks count with the same ones. It can't use any that are worked out, or that aren't numbers.
 
 A variable that's in use can't be deleted, and one that needs itself is turned down.
+
+### Changing a thing, and making a level
+
+Neither of these ever does the child's job. A look can't bring a move, and nothing in a level does anything.
+
+**A thing.** Tap it and write under its name: "give it wings", "only its feet should touch". The AI sends the whole thing again. The server refuses it if any move is missing or new, and the app tests it as it does a new thing. The look before is kept, and one button swaps the two.
+
+- What it bumps into is its `size`, or up to 8 boxes in `touch`: the two posts of an arch, or a trunk without its leaves. A button draws them in the picture.
+- Colours the child picked go along with the request. After it, the new look's own colours count.
+- A new move clears the look before, as swapping back would lose the move.
+
+**A level.** Describe one, or a change to the one there is. The AI sends plain data: land, painted surfaces, water, solid pieces, scenery, and where the child's own things go. `crates/core/src/level.rs` says what's allowed. Every thing in the game must be in it, unless the child asked to leave it out, and it can't bring new ones. `app/kits/maker-level.js` draws it and says how high the land is, the same way in 3D, from the side and from above.
+
+- A slope that rises more than 1.6 for each step along is a wall. Steps up to 0.35 can be walked up.
+- It goes in once, when the child isn't playing. The level before is kept, with where everything was.
+- After that everything can be dragged as always. The land and scenery only change by describing.
 
 ## 5. What else is on the screen
 
@@ -119,10 +135,12 @@ A variable that's in use can't be deleted, and one that needs itself is turned d
 | `crates/core/src/old.rs` | Opens games from the first version |
 | `crates/server/src/maker.rs` | Kits, saving, making blocks, asking for things, help |
 | `crates/server/src/kits/` | The ready-made kits and hand-written blocks, which are also the examples the AI copies from |
-| `skills/kit.md`, `parts.md`, `blocks.md`, `helper.md`, `maker-checker.md` | Choosing things, making them, making blocks, hints, and checking |
+| `app/kits/maker-level.js` | Levels: the land, solid pieces, water and scenery, in every view |
+| `crates/core/src/level.rs` | What a level may have in it |
+| `skills/kit.md`, `parts.md`, `levels.md`, `blocks.md`, `helper.md`, `maker-checker.md` | Choosing things, making and changing them, laying out levels, making blocks, hints, and checking |
 | Database | `makes`, `parts`, `asks` (features described), `tools` (blocks made), `make_saves`, `talk`, `part_jobs`, and `words`, which only older games use |
 
-**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. If it moved by itself there'd be nothing left to make. It can also have a feel, such as a boat's, chosen by the AI. The same "move forward" block then sets off gently and slides on, and goes just as far.
+**A thing** is a small file with a model or drawing, its size, and up to 4 moves of its own that change its looks, such as a cone wobbling. It's tested before the child gets it: left alone, it must do nothing. **Things and made blocks are silent.** The child adds every sound with the `play [sound] sound` block, which has 48 to pick from. The sounds are in `app/kits/audio.js` and the menu is in `app/src/maker/blocks.json`. If it moved by itself there'd be nothing left to make. It can also have a feel, such as a boat's, chosen by the AI. The same "move forward" block then sets off gently and slides on, and goes just as far.
 
 **Blocks** are saved as plain data and the engine reads them directly. That's why they can glow, change while the game plays, and never freeze the app. Only what's inside a made block is code.
 
@@ -132,7 +150,7 @@ A variable that's in use can't be deleted, and one that needs itself is turned d
 
 - **Mentors see** the game, its blocks, each feature they described and the blocks that came back, what else they asked for, the hints they got, and which ideas they've used.
 - **Safety:** everything a child writes is checked like a message to the teacher. Code only gets what the instructions list, and runs in the sandbox.
-- **Cost:** the AI is paid for when making things, giving help, and making blocks. Playing costs nothing. Each child can describe 40 features a day.
+- **Cost:** the AI is paid for when making things, giving help, and making blocks. Playing costs nothing. Each child can describe 40 features and 30 levels a day. A changed look counts as one of their 40 things.
 - **Ready-made kits** start instantly and cost nothing until they ask for something.
 
 ## 8. What could go wrong

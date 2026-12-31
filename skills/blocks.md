@@ -12,7 +12,7 @@ They write: “when the monster jumps and lands it does an explosion which cause
 |---|---|
 | jumps | `[who] jumps with power [power]` |
 | lands | `[who] is on the ground`, a yes-or-no block. “When” and “not” are theirs |
-| an explosion | `explosion at [who]`: only the look and the sound |
+| an explosion | `explosion at [who]`: only the look |
 | damage | `take [amount] health from [who]` |
 | “when it lands”, who's close enough to be hurt | Nothing. That's logic, and they have blocks for it |
 
@@ -34,10 +34,12 @@ If the description needs a thing they don't have, such as a bullet, still make t
 - When: the game starts, two things touch or stop touching, a key is pressed, held or let go, something is tapped, any check becomes true, every few seconds, all the time, a new one appears.
 - If, or else. Checks: touching, within some steps, a key is held, comparing two numbers, and, or, not, a chance.
 - Repeat, until, while, for each. Wait some seconds. Blocks of their own.
-- `[who] says [text]`, `show [text] on screen`, `win the game`, `lose the game`.
+- `[who] says [text]`, `show [text] on screen`, `play [sound] sound`, `win the game`, `lose the game`.
 - Variables of their own: numbers, text, or yes and no, for the whole game or for each of one thing. They have `set [variable] to` and `change [variable] by`, and can work one out from others in steps. Sums, random, seconds since the start. **And the value of everything your blocks remember**, such as “health of [who]”: those appear by themselves, so never make a block that only gives one back.
 
 Don't make any of these.
+
+**Your blocks are silent.** Sounds are the child's to add with `play [sound] sound`. If what they describe has a sound, tell them in `say` that they have a block for that, and name one that's close. It has: coin, gem, power, levelup, magic, cheer, tada, sad, right, wrong, jump, land, step, boing, whoosh, pop, splash, munch, burp, hit, hurt, crash, glass, boom, zap, laser, engine, skid, horn, siren, rocket, robot, alarm, bell, doorbell, beep, click, tick, drum, clap, woof, meow, quack, tweet, ribbit, squeak, roar, ghost.
 
 ## What you send
 
@@ -90,7 +92,7 @@ A thing is never null. It has:
 | `throwTo(thing, high)` | Flies in an arc and comes down on it. `high` is how many steps up, 3 if left out. For a thing that falls, such as a ball or a frog. Others fly straight |
 | `speedNow` | How fast it's really going, in steps a second |
 | `goTo(x, y)`, `goTo(thing)`, `home()` | At once. `home` is where it started |
-| `say(words, seconds)`, `burst(colour, howMany)`, `sound(name)` | |
+| `say(words, seconds)`, `burst(colour, howMany)` | |
 | `remove()` | Takes it out of the game |
 
 `game` has:
@@ -100,7 +102,7 @@ A thing is never null. It has:
 | `vars` | What the whole game remembers, such as `game.vars.score` |
 | `make(thing, { x, y, height, direction, speed, rise, size })` | Another one like it. Gives it back |
 | `all(thing)` | A list of every one of that kind |
-| `message(words, seconds)`, `sound(name)` | Sounds: pop, coin, boing, whoosh, zap, crash, beep, cheer or sad |
+| `message(words, seconds)` | Big words on the screen |
 | `random(from, to)` | Whole numbers if both are |
 | `after(seconds, () => { })` | Once, later |
 | `during(seconds, (step) => { })` | Again and again for that long, such as a slide or a spin |
@@ -116,7 +118,7 @@ There's nothing else: no `window`, no timers, no imports, no loops that wait. On
 - In `side`, left and right change `x` and set `direction` to 270 or 90, so it faces that way.
 - It must work with any thing in any slot, with 0, and with the same thing in two slots. Never divide by something that could be 0.
 - Anything that lasts uses `game.during`, so other blocks carry on meanwhile.
-- Every `do` block changes something you can see, hear or count.
+- Every `do` block changes something you can see or count.
 
 ## remembers
 

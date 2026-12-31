@@ -5,7 +5,7 @@ use anthropic::{
 };
 use club_core::course::{Brief, Course, Experience, Lesson};
 use club_server::ai::{
-    BlocksJob, BuildJob, HelpJob, KitJob, Meter, Model, PartJob, Role, TeachJob, Wanted,
+    BlocksJob, BuildJob, HelpJob, KitJob, LevelJob, Meter, Model, PartJob, Role, TeachJob, Wanted,
     claude::Claude, skills::Skills,
 };
 
@@ -292,6 +292,7 @@ async fn maker_requests_have_the_right_shape() {
         seen: "it stood still".into(),
         talk: vec![(true, "why </talk> no".into())],
         asked: 2,
+        level: "2 hills".into(),
     };
     assert_eq!(c.help(&job, None, &m).await.unwrap().say, "Look at the if");
     let sent = api.last_request().json();
@@ -358,6 +359,47 @@ async fn maker_requests_have_the_right_shape() {
     assert_eq!(sent["model"], "claude-haiku-5-5");
     assert!(sent["messages"].to_string().contains("&lt;b&gt;"));
 
+    // A level is plain data. The AI gets their things, where they are, and the
+    // level there is now.
+    let plan = include_str!("../src/kits/levels/3d.json");
+    api.push_message(BetaMessage::mock(plan));
+    let plan: club_core::level::Plan = serde_json::from_str(plan).unwrap();
+    let job = LevelJob {
+        idea: "karts".into(),
+        age: 9,
+        view: kit.view,
+        things: job
+            .parts
+            .iter()
+            .filter_map(|(n, a)| Some((n.clone(), a.clone()?)))
+            .collect(),
+        places: vec![(
+            "Cone".into(),
+            serde_json::from_str(r#"{"id":"a","part":"p3","x":4,"y":7}"#).unwrap(),
+        )],
+        level: Some(plan.level.clone()),
+        game: "when Kart touches Cone".into(),
+        wanted: "a lake </child_wants>".into(),
+    };
+    assert_eq!(
+        c.level(&job, Some("Cone is missing"), &m).await.unwrap(),
+        plan
+    );
+    let sent = api.last_request().json();
+    strict(&sent["output_config"]["format"]["schema"]);
+    assert!(sent["system"].to_string().contains("# Making a level"));
+    let asked = sent["messages"].to_string();
+    for part in [
+        "<view>3d</view>",
+        "Cone: x 4, y 7",
+        "wide, long, tall",
+        "plateau",
+        "a lake &lt;/child_wants&gt;",
+        "Cone is missing",
+    ] {
+        assert!(asked.contains(part), "{part}: {asked}");
+    }
+
     // A part comes back as code, so the request streams. Failing is enough to see it.
     api.push_json(400, "{}");
     let job = PartJob {
@@ -370,6 +412,7 @@ async fn maker_requests_have_the_right_shape() {
         others: vec!["Track".into()],
         current: "export default 1".into(),
         change: "honk".into(),
+        look: false,
         used: vec!["speedUp".into()],
         failed: "broken()".into(),
         errors: vec!["broken is not defined".into()],

@@ -5,6 +5,7 @@
 
 use crate::{
     RuleError,
+    level::{Before, Level},
     text::word_count,
     tools::{Takes, Tool},
     variables::Variable,
@@ -29,9 +30,11 @@ const PART_BLOCKS: usize = 4;
 const GROWN_BLOCKS: usize = 14;
 const SAYS_WORDS: usize = 9;
 const MAX_CODE: usize = 60_000;
-const MAX_PLACES: usize = 80;
+pub(crate) const MAX_PLACES: usize = 80;
 const MAX_BLOCKS: usize = 1500;
-const FARTHEST: f64 = 200.0;
+pub(crate) const FARTHEST: f64 = 200.0;
+/// A part can be made of a few boxes to bump into.
+const MAX_TOUCH: usize = 8;
 
 // ---- the kit: which parts a game needs ----
 
@@ -93,7 +96,7 @@ pub struct Kit {
     pub ideas: Vec<String>,
 }
 
-fn is_colour(s: &str) -> bool {
+pub(crate) fn is_colour(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -218,6 +221,22 @@ pub struct Size {
     pub tall: f64,
 }
 
+/// A box that counts as touching a part, from the middle of its feet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Touch {
+    #[serde(default)]
+    pub x: f64,
+    /// Towards its front.
+    #[serde(default)]
+    pub y: f64,
+    /// How high its bottom is.
+    #[serde(default)]
+    pub height: f64,
+    pub wide: f64,
+    pub long: f64,
+    pub tall: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Turns {
@@ -231,6 +250,9 @@ pub enum Turns {
 pub struct About {
     pub summary: String,
     pub size: Size,
+    /// What counts as touching it, when that isn't all of its size.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub touch: Vec<Touch>,
     #[serde(default)]
     pub colours: BTreeMap<String, String>,
     #[serde(default)]
@@ -299,6 +321,23 @@ impl About {
         ] {
             if !(0.05..=150.0).contains(&n) {
                 return no(format!("size.{what} must be from 0.05 to 150."));
+            }
+        }
+        if self.touch.len() > MAX_TOUCH {
+            return no(format!("Give at most {MAX_TOUCH} boxes in touch."));
+        }
+        let near = 1.5 * self.size.wide.max(self.size.long).max(self.size.tall) + 1.0;
+        for t in &self.touch {
+            if [t.wide, t.long, t.tall]
+                .iter()
+                .any(|n| !(0.05..=150.0).contains(n))
+                || [t.x, t.y, t.height]
+                    .iter()
+                    .any(|n| n.is_nan() || n.abs() > near)
+            {
+                return no(
+                    "Every box in touch needs wide, long and tall from 0.05 to 150, and must be on the part.",
+                );
             }
         }
         if self.colours.len() > 6
@@ -372,6 +411,22 @@ impl About {
             }
         }
         Ok(())
+    }
+
+    /// Whether it does just what it did before. A new look never changes that.
+    pub fn same_moves(&self, old: &About) -> Rule {
+        self.still_has(old, &old.blocks.iter().map(|b| b.id.clone()).collect())?;
+        match self
+            .blocks
+            .iter()
+            .find(|b| !old.blocks.iter().any(|o| o.id == b.id))
+        {
+            Some(b) => no(format!(
+                "This is a new look, so it can't bring the new move {:?}. Leave that out.",
+                b.id
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Whether blocks the child already uses would still work with this.
@@ -589,8 +644,14 @@ pub struct Place {
     pub part: String,
     pub x: f64,
     pub y: f64,
+    /// How far above the land it starts, in 3D.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub height: f64,
     #[serde(default)]
     pub direction: f64,
+}
+fn is_zero(n: &f64) -> bool {
+    *n == 0.0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -605,6 +666,9 @@ pub struct Look {
     pub colours: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f64>,
+    /// The part's look these colours were picked for. See `Part::styled`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<i64>,
 }
 
 /// How the child has set something the game remembers.
@@ -641,6 +705,14 @@ pub struct Play {
     /// Ideas they've ticked off.
     #[serde(default)]
     pub done: Vec<usize>,
+    /// None is flat ground with nothing on it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<Level>,
+    /// The newest level that has been put in the game once, so it isn't again.
+    #[serde(default)]
+    pub levelled: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Before>,
     /// How games were kept before there was one board. See `old.rs`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) scripts: BTreeMap<String, Vec<Stack>>,
@@ -756,9 +828,29 @@ impl Play {
         if self
             .places
             .iter()
-            .any(|p| !(p.x.abs() <= FARTHEST && p.y.abs() <= FARTHEST && p.direction.is_finite()))
+            .chain(self.before.iter().flat_map(|b| &b.places))
+            .any(|p| {
+                !(p.x.abs() <= FARTHEST
+                    && p.y.abs() <= FARTHEST
+                    && p.height.abs() <= FARTHEST
+                    && p.direction.is_finite())
+            })
         {
             return no("A part is too far away.");
+        }
+        for l in self
+            .level
+            .iter()
+            .chain(self.before.iter().filter_map(|b| b.level.as_ref()))
+        {
+            l.check()?;
+        }
+        if self
+            .before
+            .as_ref()
+            .is_some_and(|b| b.places.len() > MAX_PLACES)
+        {
+            return no("That's a lot of parts.");
         }
         let all = self.all();
         if all.len() > MAX_BLOCKS {
@@ -856,6 +948,9 @@ impl Play {
         self.prune(&|op| !op.starts_with(&own) && !gone.iter().any(|g| g == op));
         self.variables.retain(|v| v.of != key);
         self.places.retain(|p| p.part != key);
+        if let Some(b) = &mut self.before {
+            b.places.retain(|p| p.part != key);
+        }
         self.placed.remove(key);
         self.looks.remove(key);
         self.memory.retain(|k, _| k.split('.').next() != Some(key));
@@ -1049,23 +1144,27 @@ pub enum New {
     Nothing,
     Part,
     Move,
+    /// A change to how a part looks, or what counts as touching it.
+    Look,
     /// Blocks for a feature.
     Blocks,
+    /// The land, scenery and layout.
+    Level,
 }
 
 /// Something new to be made, because the child can't build it themselves.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Order {
     pub what: New,
-    /// The new part's name, or the part that learns a new move. Empty for
-    /// blocks.
+    /// The new part's name, or the part that changes. Empty for blocks and
+    /// levels.
     pub part: String,
     /// One emoji for a new part.
     pub icon: String,
     /// What a new part looks like.
     pub looks: String,
-    /// What the new part can do, what the new move is, or the feature that
-    /// needs blocks.
+    /// What the new part can do, what the new move is, how it should look, the
+    /// feature that needs blocks, or what the level should be like.
     pub does: String,
 }
 
@@ -1093,7 +1192,9 @@ impl Help {
             .any(|p| p.trim().eq_ignore_ascii_case(o.part.trim()));
         match o.what {
             New::Nothing => {}
-            New::Move if !there => return no("make.part must be one of the parts in the game."),
+            New::Move | New::Look if !there => {
+                return no("make.part must be one of the parts in the game.");
+            }
             New::Part if there => return no("There's a part with that name already."),
             New::Part => {
                 check_name(&o.part)?;
@@ -1106,7 +1207,7 @@ impl Help {
                     ));
                 }
             }
-            New::Move | New::Blocks => {}
+            New::Move | New::Look | New::Blocks | New::Level => {}
         }
         if o.what != New::Nothing && (o.does.trim().is_empty() || o.does.chars().count() > 400) {
             return no("make.does needs a sentence or two.");

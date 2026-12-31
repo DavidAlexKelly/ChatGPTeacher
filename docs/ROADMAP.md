@@ -50,7 +50,7 @@ Read [PROJECT.md](PROJECT.md) first. All three phases of version 2 are written, 
 - **The server believes the child's app** about test runs. Someone cheating there could only give themselves a broken project.
 - **Python has no extra packages** such as numpy.
 - **An early version is paid for even if the child never earns it,** such as when they stop halfway through a step.
-- Limits are 300 messages and 60 builds a day for each child, in `teacher.rs`, and 40 Maker things and 40 described features, in `maker.rs`.
+- Limits are 300 messages and 60 builds a day for each child, in `teacher.rs`, and 40 Maker things, 40 described features and 30 levels, in `maker.rs`.
 - **A Maker part arriving while the child plays stops the game,** so they have to press Play again.
 - **A lesson's game can't become a Maker game,** because they're built differently.
 

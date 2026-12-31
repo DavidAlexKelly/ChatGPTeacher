@@ -826,3 +826,246 @@ async fn a_childs_own_variables_are_kept_checked_and_told_to_the_ai() {
     save(&c, &m, uses).await;
     assert_eq!(c.state().await["kid"]["paused"], true);
 }
+
+#[tokio::test]
+async fn a_thing_can_be_described_differently_and_put_back() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    let kart = part(&m, "Kart").clone();
+    let (id, body) = (&kart["id"], kart["about"]["colours"].as_object().unwrap());
+    let name = body.keys().next().unwrap().clone();
+    // The colour they picked is part of how it looks now.
+    let (s, _) = save(
+        &c,
+        &m,
+        json!({"board": [], "looks": {"p1": {"colours": {name.clone(): "#123456"}, "size": 1.4}}}),
+    )
+    .await;
+    assert_eq!(s, 200);
+    let v = c
+        .k(
+            &format!("/maker/change/{id}"),
+            json!({"text": "make it blue, and only its middle should touch"}),
+        )
+        .await;
+    let p = part(&v["make"], "Kart");
+    assert_eq!(
+        (&p["changing"], &p["change"]),
+        (
+            &json!(true),
+            &json!("make it blue, and only its middle should touch")
+        )
+    );
+    let m = all_pass(&c).await;
+    let p = part(&m, "Kart");
+    assert_eq!(
+        (&p["changing"], &p["undo"], &p["styled"]),
+        (&json!(false), &json!(true), &p["version"])
+    );
+    assert_eq!(p["about"]["colours"][&name], "#3a86ff");
+    assert_eq!(p["about"]["touch"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        p["about"]["blocks"], kart["about"]["blocks"],
+        "what it does is the same"
+    );
+    {
+        let s = f.0.lock().unwrap();
+        let job = s.parts.last().unwrap();
+        assert!(
+            job.look && job.current.contains("#123456"),
+            "{}",
+            job.current
+        );
+    }
+    assert!(
+        m["talk"].as_array().unwrap().last().unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("I changed Kart")
+    );
+    // Back, and forth again.
+    let v = c.k(&format!("/maker/undo/{id}"), json!({})).await;
+    let p = part(&v["make"], "Kart");
+    assert_eq!(
+        (
+            &p["about"]["colours"][&name],
+            &p["about"]["touch"],
+            &p["undo"]
+        ),
+        (&json!("#123456"), &Value::Null, &json!(true))
+    );
+    let v = c.k(&format!("/maker/undo/{id}"), json!({})).await;
+    assert_eq!(
+        part(&v["make"], "Kart")["about"]["colours"][&name],
+        "#3a86ff"
+    );
+
+    // One that never works leaves it alone, and says so.
+    c.k(
+        &format!("/maker/change/{id}"),
+        json!({"text": "give it red wings"}),
+    )
+    .await;
+    for _ in 0..3 {
+        let m = until(&c, "a look to test", |m| m["to_check"][0].is_object()).await;
+        c.k(
+            &format!("/maker/checked/{}", m["to_check"][0]["id"]),
+            json!({"errors": ["nope"]}),
+        )
+        .await;
+    }
+    let m = until(&c, "it to give up", |m| {
+        part(m, "Kart")["changing"] == false
+    })
+    .await;
+    assert_eq!(part(&m, "Kart")["about"]["colours"][&name], "#3a86ff");
+    assert!(
+        m["talk"].as_array().unwrap().last().unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("I couldn't change Kart like that")
+    );
+    // Only words that say something, about things that are theirs.
+    for (path, text, want) in [
+        (format!("/kid/maker/change/{id}"), " ".to_string(), 400),
+        (format!("/kid/maker/change/{id}"), "x".repeat(601), 400),
+        ("/kid/maker/change/999".into(), "red".into(), 404),
+    ] {
+        assert_eq!(
+            c.call(&c.kid, "POST", &path, json!({"text": text})).await.0,
+            want
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_level_is_laid_out_from_words_with_their_own_things() {
+    let (c, f) = club().await;
+    let m = ready(&c, "jumper").await;
+    let hero = m["parts"][0]["key"].clone();
+    let (s, _) = save(&c, &m, json!({"board": [], "places": [{"id": "a", "part": hero, "x": 1, "y": 0}, {"id": "b", "part": "p3", "x": 5, "y": 2}]})).await;
+    assert_eq!(s, 200);
+    let v = c
+        .k(
+            "/maker/level",
+            json!({"make": m["id"], "text": "a snowy run with a lake"}),
+        )
+        .await;
+    assert_eq!(v["make"]["level"]["status"], "waiting");
+    // One at a time.
+    let (s, _) = c
+        .call(
+            &c.kid,
+            "POST",
+            "/kid/maker/level",
+            json!({"make": m["id"], "text": "another"}),
+        )
+        .await;
+    assert_eq!(s, 400);
+    let m = until(&c, "a level", |m| m["level"]["status"] != "waiting").await;
+    let l = &m["level"];
+    assert_eq!(
+        (&l["status"], &l["level"]["ground"]),
+        (&json!("ready"), &json!("#eef4fb")),
+        "{l:#}"
+    );
+    let places = l["places"].as_array().unwrap();
+    for p in m["parts"].as_array().unwrap() {
+        assert!(
+            places.iter().any(|a| a["part"] == p["key"]),
+            "{} has a place",
+            p["name"]
+        );
+    }
+    {
+        let s = f.0.lock().unwrap();
+        let job = s.laid.last().unwrap();
+        assert_eq!(
+            (job.things.len(), job.places.len(), job.level.is_none()),
+            (4, 2, true)
+        );
+        assert_eq!(job.places[0].0, m["parts"][0]["name"]);
+    }
+
+    // The app puts it in the game. The next one starts from it.
+    let (s, v) = save(&c, &m, json!({"board": [], "places": places, "level": l["level"], "levelled": l["id"], "before": {"level": null, "places": []}})).await;
+    assert_eq!(s, 200, "{v:#}");
+    let mut wrong = l["level"].clone();
+    wrong["sky"] = json!("url(evil)");
+    let m = c.state().await["make"].clone();
+    assert_eq!(
+        save(&c, &m, json!({"board": [], "level": wrong})).await.0,
+        422
+    );
+
+    // A plan with something missing is made again, with the reason.
+    let mut bad: club_core::level::Plan =
+        serde_json::from_str(include_str!("../src/kits/levels/side.json")).unwrap();
+    bad.things.clear();
+    f.0.lock().unwrap().plans = vec![bad.clone()];
+    c.k(
+        "/maker/level",
+        json!({"make": m["id"], "text": "make it longer"}),
+    )
+    .await;
+    let m = until(&c, "a second level", |m| {
+        m["level"]["status"] == "ready" && m["level"]["text"] == "make it longer"
+    })
+    .await;
+    {
+        let s = f.0.lock().unwrap();
+        assert!(
+            s.rejections
+                .last()
+                .unwrap()
+                .contains("is missing from things")
+        );
+        assert!(s.laid.last().unwrap().level.is_some());
+    }
+    // Three bad ones and it says so.
+    f.0.lock().unwrap().plans = vec![bad.clone(), bad.clone(), bad];
+    c.k(
+        "/maker/level",
+        json!({"make": m["id"], "text": "with a tunnel"}),
+    )
+    .await;
+    let m = until(&c, "it to give up", |m| m["level"]["status"] == "stuck").await;
+    assert!(m["level"]["level"].is_null());
+
+    // A level isn't put back in after going back to a save point.
+    c.k("/maker/keep", json!({"make": m["id"]})).await;
+    let save_id = c.state().await["make"]["saves"][0]["id"].clone();
+    c.k(&format!("/maker/restore/{save_id}"), json!({})).await;
+    let (_, v) = c
+        .call(
+            &c.kid,
+            "GET",
+            &format!("/kid/maker/play/{}", m["id"]),
+            json!(null),
+        )
+        .await;
+    assert_eq!(v["play"]["levelled"], m["level"]["id"]);
+}
+
+#[tokio::test]
+async fn the_helper_can_order_a_level_or_a_look() {
+    let (c, f) = club().await;
+    let m = ready(&c, "kart").await;
+    let order = |what, part: &str, does: &str| Help {
+        make: Order {
+            does: does.into(),
+            ..help("On it.", what, part).make
+        },
+        ..help("On it.", New::Nothing, "")
+    };
+    f.0.lock().unwrap().replies = vec![
+        order(New::Level, "", "a loop round a lake"),
+        order(New::Look, "Kart", "paint it green"),
+    ];
+    ask(&c, &m, "make me a race course", json!({})).await;
+    let m = until(&c, "a level", |m| m["level"]["status"] == "ready").await;
+    assert_eq!(m["level"]["text"], "a loop round a lake");
+    ask(&c, &m, "make my kart green", json!({})).await;
+    let m = all_pass(&c).await;
+    assert_eq!(part(&m, "Kart")["undo"], true);
+}

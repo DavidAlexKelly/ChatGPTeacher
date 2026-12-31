@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS asks(
   status TEXT NOT NULL DEFAULT 'waiting', tries INTEGER NOT NULL DEFAULT 0,
   draft TEXT NOT NULL DEFAULT 'null', errors TEXT NOT NULL DEFAULT '{}',
   say TEXT NOT NULL DEFAULT '', already TEXT NOT NULL DEFAULT '[]', created INTEGER NOT NULL);
+-- Levels they described, and what came back.
+CREATE TABLE IF NOT EXISTS levels(
+  id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
+  who TEXT NOT NULL, text TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'waiting',
+  doc TEXT NOT NULL DEFAULT 'null', created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS levels_make ON levels(make_id);
 CREATE TABLE IF NOT EXISTS tools(
   id INTEGER PRIMARY KEY, make_id INTEGER NOT NULL REFERENCES makes ON DELETE CASCADE,
   ask_id INTEGER NOT NULL, doc TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ready',
@@ -100,6 +106,15 @@ CREATE TABLE IF NOT EXISTS words(
   tries INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL,
   UNIQUE(make_id, print));
 ";
+
+/// Columns that tables made by an earlier version haven't got.
+const ADDED: &[(&str, &str, &str)] = &[
+    // Whether `change` is about looks, how it was before one, and which version
+    // the newest look came with.
+    ("parts", "look", "INTEGER NOT NULL DEFAULT 0"),
+    ("parts", "before", "TEXT NOT NULL DEFAULT ''"),
+    ("parts", "styled", "INTEGER NOT NULL DEFAULT 0"),
+];
 
 pub const DAY: i64 = 86_400;
 
@@ -127,6 +142,14 @@ impl Db {
             "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA busy_timeout=5000;",
         )?;
         c.execute_batch(SCHEMA)?;
+        for (table, column, kind) in ADDED {
+            let there = c
+                .prepare("SELECT 1 FROM pragma_table_info(?1) WHERE name=?2")?
+                .exists([table, column])?;
+            if !there {
+                c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+            }
+        }
         Ok(Db(Mutex::new(c)))
     }
 

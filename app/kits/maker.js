@@ -3,7 +3,9 @@
 // the AI writes: the parts (skills/parts.md), and what the child wrote in their
 // blocks (skills/blocks.md). The app outside sends messages in, and hears back.
 // See app/src/maker/Stage.svelte.
+import { SOUNDS, audio } from 'kits/audio'
 import { clear } from 'kits/core'
+import { drawFlat, ground3d, plan, scenery3d } from 'kits/maker-level'
 import { paths } from 'kits/paths'
 import { rig2d, rig3d } from 'kits/rigs'
 import { FEELS } from 'kits/vehicle'
@@ -17,6 +19,8 @@ const FAST = 60
 const NEAR = 0.15
 const DOTS = 50 // How many of a drawing's dots make one step.
 const HELD_TRIES = 20
+const STEP_UP = 0.35 // What anyone can step onto without a jump.
+const STEEPEST = 1.6 // Up for each step along. Anything steeper is a wall.
 const LISTED = new Set(['hit', 'apart', 'touching', 'near'])
 const ASKS = new Set(['touching', 'near', 'down', 'compare', 'same', 'truth', 'both', 'either', 'not', 'chance', 'check'])
 const LONGEST_WORDS = 200
@@ -31,50 +35,24 @@ const KEY_SIGNS = { space: '␣', up: '▲', down: '▼', left: '◀', right: '�
 
 // ---- sounds ----
 
-let audio
-const TUNES = {
-  pop: [[500, 0.07, 'sine', 180]], coin: [[990, 0.07, 'square', 990], [1320, 0.2, 'square', 1320]], boing: [[180, 0.25, 'sine', 620]],
-  whoosh: [[900, 0.35, 'noise', 200]], zap: [[1400, 0.18, 'sawtooth', 120]], crash: [[400, 0.45, 'noise', 60]], beep: [[660, 0.12, 'square', 660]],
-  cheer: [[523, 0.12, 'triangle', 523], [659, 0.12, 'triangle', 659], [784, 0.12, 'triangle', 784], [1047, 0.35, 'triangle', 1047]],
-  sad: [[392, 0.2, 'triangle', 370], [330, 0.2, 'triangle', 311], [262, 0.45, 'triangle', 200]],
-}
+// Only the child's own sound block is heard. Anything else that asks for a sound
+// stays quiet: a thing's moves, the blocks the AI made, and winning or losing.
+let speaker
 const heard = new Map()
 function sound(name) {
-  // Five towers falling at once make one crash, not one five times as loud.
-  if (performance.now() - (heard.get(name) ?? -99) < 25) return
-  heard.set(name, performance.now())
-  try {
-    audio ??= new AudioContext()
-    if (audio.state === 'suspended') void audio.resume()
-    let at = audio.currentTime
-    for (const [from, long, shape, to] of TUNES[name] ?? TUNES.pop) {
-      const gain = audio.createGain()
-      gain.gain.setValueAtTime(shape === 'square' ? 0.05 : 0.14, at)
-      gain.gain.exponentialRampToValueAtTime(0.001, at + long)
-      gain.connect(audio.destination)
-      let source
-      if (shape === 'noise') {
-        source = audio.createBufferSource()
-        source.buffer = audio.createBuffer(1, audio.sampleRate * long, audio.sampleRate)
-        const data = source.buffer.getChannelData(0)
-        for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
-        const filter = audio.createBiquadFilter()
-        filter.frequency.setValueAtTime(from * 3, at)
-        filter.frequency.exponentialRampToValueAtTime(to * 3, at + long)
-        source.connect(filter).connect(gain)
-      } else {
-        source = audio.createOscillator()
-        source.type = shape
-        source.frequency.setValueAtTime(from, at)
-        source.frequency.exponentialRampToValueAtTime(to, at + long)
-        source.connect(gain)
-      }
-      source.start(at)
-      source.stop(at + long)
-      at += long * 0.8
-    }
-  } catch { /* A game without sound is still a game. */ }
+  const notes = SOUNDS[name]
+  if (!notes) return
+  // "While W is held" asks 30 times a second. It starts again when it's half done.
+  const now = performance.now()
+  const long = notes.reduce((n, x) => n + x[2] * 850, 0)
+  if (now - (heard.get(name) ?? -1e9) < clamp(long / 2, 80, 600)) return
+  heard.set(name, now)
+  speaker ??= audio()
+  // Too late is worse than never, if the browser wasn't letting it be heard.
+  speaker.wake()?.then(() => { if (performance.now() - now < 400) speaker.play(name) }, () => {})
 }
+/** Blocks for playing a sound, from before there was one of our own. */
+const PLAYS = /\{\s*game\.sound\(\s*(?:\w+|'\w+'|"\w+")\s*\);?\s*\}\s*$/
 
 // ---- drawing ----
 
@@ -100,6 +78,16 @@ async function make3d(home, kit) {
   floor.position.y = -0.03
   floor.receiveShadow = true
   scene.add(floor)
+  // The level they have now, if it isn't flat and empty.
+  let here = null
+  let bushes = null
+  const high = (x, z) => (here ? here.plan.height(x, -z) : 0)
+  // What counts as touching something, drawn round it.
+  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: '#00d5ff', depthTest: false, transparent: true }))
+  edges.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: '#00d5ff', opacity: 0.1, depthTest: false, transparent: true })))
+  const hulls = new THREE.Group()
+  hulls.renderOrder = 9
+  scene.add(hulls)
   const ring = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 40), new THREE.MeshBasicMaterial({ color: '#ffc53d', depthTest: false, transparent: true }))
   ring.rotation.x = -Math.PI / 2
   ring.renderOrder = 9
@@ -128,6 +116,20 @@ async function make3d(home, kit) {
   }
   return {
     canvas: renderer.domElement,
+    /** Puts the level there. `same` when only the child's things have moved. */
+    level(p, same) {
+      if (bushes) { scene.remove(bushes.object); bushes.free(); bushes = null }
+      if (here && !same) { scene.remove(here.object); here.free(); here = null }
+      const { sky: up = kit.sky, ground = kit.ground } = p?.level ?? {}
+      sky.set(up)
+      floor.material.color.set(ground)
+      floor.visible = !p?.level
+      if (!p?.level) return
+      if (!here) { here = ground3d(THREE, p, ground); scene.add(here.object) }
+      here.plan = p
+      bushes = scenery3d(THREE, p)
+      scene.add(bushes.object)
+    },
     resize() {
       renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
       renderer.setSize(innerWidth, innerHeight)
@@ -204,7 +206,12 @@ async function make3d(home, kit) {
         const big = Math.max(wide, long, tall) * focus.me.size
         const back = -focus.model.group.rotation.y
         spot.set(p.x, p.y + tall * focus.me.size * 0.5, p.z)
-        if (still || !how) {
+        if (still && view.whole) {
+          const [x0, y0, x1, y1] = view.whole
+          const far = Math.max(x1 - x0, (y1 - y0) * camera.aspect * 0.8, 12) / Math.max(0.6, camera.aspect) * 0.95 * zoom
+          spot.set((x0 + x1) / 2 + view.pan.x, 0, -(y0 + y1) / 2 - view.pan.y)
+          want.set(spot.x, far * 0.8, spot.z + far * 0.75)
+        } else if (still || !how) {
           const far = clamp(big * (focus.kind.about.ground ? 1.05 : 3.6), 9, 130) * zoom
           want.set(spot.x + view.pan.x, spot.y + far * 0.72, spot.z - view.pan.y + far * 0.8)
           spot.x += view.pan.x
@@ -217,6 +224,7 @@ async function make3d(home, kit) {
           want.set(p.x, p.y + tall * focus.me.size * 0.9, p.z)
           spot.set(p.x + Math.sin(back) * 10, want.y - 0.4, p.z - Math.cos(back) * 10)
         }
+        if (here) want.y = Math.max(want.y, high(want.x, want.z) + 0.6)
         const ease = jump || how === 'eyes' ? 1 : 1 - Math.exp(-7 * seconds)
         camera.position.lerp(want, ease)
         seen.lerp(spot, ease)
@@ -229,9 +237,21 @@ async function make3d(home, kit) {
       ring.visible = still && !!picked
       if (ring.visible) {
         const { wide, long } = picked.kind.about.size
-        ring.position.copy(picked.model.group.position).setY(0.06)
+        ring.position.copy(picked.model.group.position)
+        ring.position.y = high(ring.position.x, ring.position.z) + 0.06
         ring.scale.setScalar(Math.max(wide, long) * picked.me.size * 0.62 + 0.2)
       }
+      // A cloud in the way of the whole level is no help.
+      if (bushes) for (const o of bushes.object.children) if (o.name === 'cloud') o.visible = !(still && view.whole)
+      const shown = still && view.hulls ? all.filter((i) => !i.kind.about.ground).flatMap((i) => i.hulls()) : []
+      while (hulls.children.length > shown.length) hulls.remove(hulls.children.at(-1))
+      shown.forEach((h, i) => {
+        if (!hulls.children[i]) hulls.add(edges.clone())
+        const { wide, long, tall } = h.kind.about.size, s = h.me.size, o = hulls.children[i]
+        o.position.set(h.me.x, h.me.height + (tall * s) / 2, -h.me.y)
+        o.rotation.y = -h.me.direction * RAD
+        o.scale.set(wide * s, tall * s, long * s)
+      })
       const pos = dots.attributes.position
       const col = dots.attributes.color
       for (let i = bits.length - 1; i >= 0; i--) {
@@ -239,7 +259,7 @@ async function make3d(home, kit) {
         b.life -= seconds
         if (b.life <= 0) { bits.splice(i, 1); continue }
         b.v -= 14 * seconds
-        b.x += b.u * seconds; b.y = Math.max(0.05, b.y + b.v * seconds); b.z += b.w * seconds
+        b.x += b.u * seconds; b.z += b.w * seconds; b.y = Math.max(high(b.x, b.z) + 0.05, b.y + b.v * seconds)
       }
       bits.forEach((b, i) => { pos.setXYZ(i, b.x, b.y, b.z); col.setXYZ(i, b.c.r, b.c.g, b.c.b) })
       dots.setDrawRange(0, bits.length)
@@ -256,7 +276,7 @@ async function make3d(home, kit) {
     },
     ground(px, py) {
       aim(px, py)
-      const p = ray.ray.intersectPlane(level, new THREE.Vector3())
+      const p = (here && ray.intersectObject(here.mesh)[0]?.point) ?? ray.ray.intersectPlane(level, new THREE.Vector3())
       return p && { x: p.x, y: -p.z }
     },
     onScreen(it) {
@@ -280,8 +300,10 @@ function make2d(home, kit) {
   let jump = true
   let sharp = 1
   const bits = []
+  let here = null
   const X = (x) => canvas.width / sharp / 2 + (x - eye.x) * scale
   const Y = (y) => canvas.height / sharp / 2 - (y - eye.y) * scale
+  X.back = (px) => (px - canvas.width / sharp / 2) / scale + eye.x
   function paint(p, it, x, y, dir) {
     const { me, kind } = it
     p.save()
@@ -295,6 +317,7 @@ function make2d(home, kit) {
   }
   return {
     canvas,
+    level(p) { here = p?.level ? p : null },
     resize() {
       sharp = Math.min(devicePixelRatio, 2)
       canvas.width = innerWidth * sharp
@@ -341,6 +364,8 @@ function make2d(home, kit) {
       const { focus, still, how, zoom, all, picked } = view
       scale = Math.max(innerWidth / 22, innerHeight / 13) / zoom
       if (innerHeight / scale < 9) scale = innerHeight / 9 / zoom
+      const whole = still && view.whole
+      if (whole) scale = Math.min(innerWidth / (whole[2] - whole[0] + 2), innerHeight / (whole[3] - whole[1] + 2), scale * zoom) / zoom
       if (!still || !picked) over.x = over.y = 0
       else if (!view.held) {
         const [x, y] = [innerWidth / scale / 2 - 2, innerHeight / scale / 2 - 1.5]
@@ -348,7 +373,9 @@ function make2d(home, kit) {
         over.x = Math.sign(picked.me.x) * Math.max(0, Math.abs(picked.me.x) - x)
         over.y = Math.sign(picked.me.y - middle) * Math.max(0, Math.abs(picked.me.y - middle) - y)
       }
-      const to = !still && how && focus ? { x: focus.me.x, y: side ? Math.max(focus.me.y + 1.5, innerHeight / scale / 2 - 1.5) : focus.me.y } : { x: still ? view.pan.x + over.x : 0, y: (side ? innerHeight / scale / 2 - 1.5 : 0) + (still ? view.pan.y + over.y : 0) }
+      // A level is bigger than the screen, so somebody is always followed.
+      const to = !still && (how || here) && focus ? { x: focus.me.x, y: side ? Math.max(focus.me.y + 1.5, innerHeight / scale / 2 - 1.5 + Math.min(0, focus.me.y)) : focus.me.y } : { x: still ? view.pan.x + over.x : 0, y: (side ? innerHeight / scale / 2 - 1.5 : 0) + (still ? view.pan.y + over.y : 0) }
+      if (whole) Object.assign(to, { x: (whole[0] + whole[2]) / 2 + view.pan.x, y: (whole[1] + whole[3]) / 2 + view.pan.y })
       const ease = jump || still ? 1 : 1 - Math.exp(-8 * seconds)
       eye.x += (to.x - eye.x) * ease
       eye.y += (to.y - eye.y) * ease
@@ -357,27 +384,42 @@ function make2d(home, kit) {
       const [w, h] = [innerWidth, innerHeight]
       if (side) {
         const g = pen.createLinearGradient(0, 0, 0, h)
-        g.addColorStop(0, kit.sky)
+        g.addColorStop(0, here?.level.sky ?? kit.sky)
         g.addColorStop(1, '#ffffff')
         pen.fillStyle = g
         pen.fillRect(0, 0, w, h)
-        pen.fillStyle = kit.ground
-        pen.fillRect(0, Y(0), w, Math.max(0, h - Y(0)))
-        pen.fillStyle = '#0002'
-        pen.fillRect(0, Y(0), w, 5)
+        if (!here) {
+          pen.fillStyle = kit.ground
+          pen.fillRect(0, Y(0), w, Math.max(0, h - Y(0)))
+          pen.fillStyle = '#0002'
+          pen.fillRect(0, Y(0), w, 5)
+        }
       } else {
-        pen.fillStyle = kit.ground
+        pen.fillStyle = here?.level.ground ?? kit.ground
         pen.fillRect(0, 0, w, h)
         pen.fillStyle = '#ffffff14'
         const from = Math.floor(eye.x - w / scale / 2) - 1
         const low = Math.floor(eye.y - h / scale / 2) - 1
         for (let x = from; X(x) < w; x++) for (let y = low; Y(y) > 0; y++) if ((x + y) % 2 === 0) pen.fillRect(X(x), Y(y) - scale, scale, scale)
       }
+      if (here) drawFlat(pen, here, { X, Y, scale, w, h })
       for (const it of [...all].sort((a, b) => Number(!!b.kind.about.ground) - Number(!!a.kind.about.ground))) {
         if (!it.me.visible) continue
         const { me, was } = it
         const spin = ((me.direction - was.direction + 540) % 360) - 180
         paint(pen, it, X(was.x + (me.x - was.x) * part), Y(was.y + (me.y - was.y) * part), was.direction + spin * part)
+      }
+      if (still && view.hulls) {
+        pen.strokeStyle = '#00d5ff'
+        pen.lineWidth = 3
+        for (const o of all.filter((i) => !i.kind.about.ground).flatMap((i) => i.hulls())) {
+          const { wide, long, tall } = o.kind.about.size, s = o.me.size * scale
+          pen.save()
+          pen.translate(X(o.me.x), Y(o.me.y))
+          if (side) pen.strokeRect((-wide * s) / 2, -tall * s, wide * s, tall * s)
+          else { pen.rotate(o.me.direction * RAD); pen.strokeRect((-wide * s) / 2, (-long * s) / 2, wide * s, long * s) }
+          pen.restore()
+        }
       }
       if (still && picked) {
         const { wide } = picked.kind.about.size
@@ -459,6 +501,9 @@ canvas{touch-action:none;display:block}
   const made = new Map()
   const kinds = new Map()
   let all = []
+  /** The lay of the land, as maker-level.js works it out. */
+  let level = plan(null, 'top')
+  let levelKey = ''
   let threads = []
   let mode = 'still' // or 'playing', 'trying', 'over'
   let vars = {}
@@ -629,7 +674,7 @@ canvas{touch-action:none;display:block}
     const look = play.looks[kind.key] ?? {}
     const me = {
       x: num(at.x), y: num(at.y), height: num(at.height), direction: num(at.direction), speed: num(at.speed), rise: num(at.rise),
-      size: clamp(num(at.size ?? look.size ?? 1), 0.05, 20), visible: true, onGround: !kind.about.falls || num(kit.view === 'side' ? at.y : at.height) <= 0, glow: null, data: {},
+      size: clamp(num(at.size ?? look.size ?? 1), 0.05, 20), visible: true, onGround: !kind.about.falls || num(kit.view === 'side' ? at.y : at.height) <= floor(num(at.x), num(at.y)) + 0.01, glow: null, data: {},
       forward(n) {
         const r = me.direction * RAD
         // Something with a feel sets off gently and slides on, and gets just as far in the end.
@@ -640,7 +685,7 @@ canvas{touch-action:none;display:block}
       /** How fast it's really going, whatever is moving it. */
       get speedNow() { return it.going },
       turn(n) { me.direction += num(n) },
-      sound(n) { it.noise++; if (!quiet) sound(n) },
+      sound() {}, // Older things' moves ask for sounds. Those are the child's to add.
       burst(colour, much) { it.noise++; if (!quiet && !it.gone) art.burst(it, colour, clamp(num(much ?? 24), 1, 60)) },
       say(words, seconds = 2) { it.noise++; it.saying = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
       // The rest is for what the child writes. Parts aren't told about it.
@@ -698,7 +743,8 @@ canvas{touch-action:none;display:block}
       remove() { it.gone = true },
       get gone() { return it.gone },
     }
-    const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false, feel: FEELS[kind.about.moves] ?? null, owed: { x: 0, y: 0 }, going: 0, float: FEELS[kind.about.moves]?.hover ?? 0, bob: Math.random() * 6, thrown: false }
+    const it = { kind, me, was: {}, place: at.id ?? '', noise: 0, saying: null, lit: null, gone: false, feel: FEELS[kind.about.moves] ?? null, owed: { x: 0, y: 0 }, going: 0, float: FEELS[kind.about.moves]?.hover ?? 0, bob: Math.random() * 6, thrown: false, base: 0, hulls: () => hulls(it) }
+    it.base = floor(me.x, me.y)
     for (const m of memory) if (m.part === kind.key) equip(me.vars, m, it)
     whose.set(me, it)
     remember(it)
@@ -711,7 +757,9 @@ canvas{touch-action:none;display:block}
   /** Solid things that could be in the way of `it`, but not `to`. */
   function walls(it, to = null, more = 0) {
     const tall = sized(it).t
-    return all.filter((s) => s !== it && s.me !== to && s.kind.about.solid && !s.gone && s.me.visible && (side() || kit.view === 'top' || (it.me.height < s.me.height + sized(s).t && it.me.height + tall > s.me.height))).map((s) => {
+    // A ramp or a low step is a way through.
+    const high = level.solids.filter((s) => s.shape !== 'ramp' && (kit.view === 'top' || (side() ? s.me.y - it.me.y : s.me.height - it.me.height) + s.kind.about.size.tall > STEP_UP))
+    return [...all.filter((s) => s !== it && s.me !== to && s.kind.about.solid && !s.gone && s.me.visible).flatMap(hulls), ...high].filter((s) => (side() || kit.view === 'top' || (it.me.height < s.me.height + sized(s).t && it.me.height + tall > s.me.height))).map((s) => {
       const q = sized(s)
       return side() ? { x: s.me.x, z: -(s.me.y + q.t / 2), w: q.w, d: q.t } : { ...flat(s.me), w: q.w + more, d: q.l + more, turn: -s.me.direction * RAD }
     })
@@ -783,6 +831,48 @@ canvas{touch-action:none;display:block}
     return 0
   }
 
+  /** How high the ground is. It's flat from above. */
+  function floor(x, y) { return kit.view === 'top' ? 0 : level.height(x, y) }
+  /** Makes the level, or only its scenery when it's their things that moved. */
+  function lay() {
+    const key = play.level ? JSON.stringify(play.level) : ''
+    const spots = play.level ? play.places.flatMap((p) => {
+      const kind = kinds.get(p.part)
+      if (!kind) return []
+      const { wide, long } = kind.about.size, k = num(play.looks[p.part]?.size ?? 1)
+      const inside = kind.code.covers
+      // Trees keep off a road, but may stand inside its loop.
+      const covers = inside && ((x, y) => { const [a, b] = turned(x - num(p.x), y - num(p.y), -num(p.direction)); try { return [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([m, n]) => inside((a + m) / k, (b + n) / k)) } catch { return false } })
+      return [{ x: num(p.x), y: num(p.y), room: (Math.max(wide, long) / 2) * k, covers }]
+    }) : []
+    const now = `${key}|${JSON.stringify(spots)}|${spots.map((s) => !!s.covers)}`
+    if (now === levelKey) return
+    const same = !!key && levelKey.startsWith(`${key}|`)
+    level = plan(play.level ?? null, kit.view, spots)
+    try { art.level(level, same); levelKey = now } catch (e) { levelKey = ''; trouble(`The level: ${e.message}`) }
+  }
+  /** Where something starts: on the land, or on top of a piece it would be inside. */
+  function resting(p, kind) {
+    const at = { ...p }
+    if (kit.view === 'top' || !play.level) return at
+    const up = side() ? 'y' : 'height'
+    at[up] = side() ? (kind.about.falls || num(p.y) >= 0 ? Math.max(num(p.y), floor(num(p.x))) : num(p.y)) : floor(num(p.x), num(p.y)) + num(p.height)
+    if (kind.about.ground || kind.about.solid) return at
+    for (let i = 0; i < 4; i++) {
+      const s = level.solids.find((s) => { const [x, y] = turned(num(p.x) - s.me.x, side() ? 0 : num(p.y) - s.me.y, side() ? 0 : -s.me.direction); const { wide, long } = s.kind.about.size; return Math.abs(x) < wide / 2 && (side() || Math.abs(y) < long / 2) && at[up] > s.me[up] - 0.5 && at[up] < s.me[up] + topOf(s, num(p.x), num(p.y)) - 0.01 })
+      if (!s) break
+      at[up] = s.me[up] + topOf(s, num(p.x), num(p.y))
+    }
+    return at
+  }
+  /** How tall a piece is somewhere. Only a ramp isn't the same all over. */
+  function topOf(s, x, y) {
+    const { wide, long, tall } = s.kind.about.size
+    if (s.shape !== 'ramp') return tall
+    if (side()) { const t = clamp((x - s.me.x) / wide + 0.5, 0, 1); return tall * (s.me.direction === 270 ? 1 - t : t) }
+    return tall * clamp(turned(x - s.me.x, y - s.me.y, -s.me.direction)[1] / long + 0.5, 0, 1)
+  }
+
   function reset() {
     threads = []
     for (const it of all) art.drop(it)
@@ -799,10 +889,11 @@ canvas{touch-action:none;display:block}
     judged = {}
     endCard?.remove()
     endCard = null
+    lay()
     for (const p of play.places) {
       const kind = kinds.get(p.part)
       if (!kind) continue
-      try { const it = spawn(kind, p); all.push(it); art.add(it) } catch (e) { trouble(e.message, p.part) }
+      try { const it = spawn(kind, resting(p, kind)); all.push(it); art.add(it) } catch (e) { trouble(e.message, p.part) }
     }
     focus = null
     art.cut()
@@ -813,6 +904,19 @@ canvas{touch-action:none;display:block}
 
   const side = () => kit.view === 'side'
   const sized = (it) => { const { wide = 1, long = 1, tall = 1 } = it.kind.about.size; const s = it.me.size; return { w: wide * s, l: long * s, t: tall * s } }
+  /** What counts as touching something: itself, or the boxes it's made of. */
+  function hulls(it) {
+    const boxes = it.kind.about.touch
+    if (!boxes?.length) return [it]
+    const { me } = it, s = me.size
+    const back = it.kind.about.turns === 'flip' && ((me.direction % 360) + 360) % 360 > 180 ? -1 : 1
+    return boxes.map((b) => {
+      const [x, y] = side() ? [num(b.x) * back * s, num(b.height) * s] : turned(num(b.x) * s, num(b.y) * s, me.direction)
+      return { gone: it.gone, me: { x: me.x + x, y: me.y + y, height: me.height + num(b.height) * s, direction: me.direction, size: s, visible: me.visible }, kind: { about: { solid: it.kind.about.solid, size: b }, code: {} } }
+    })
+  }
+  /** How big something is when it bumps into others: its widest box. */
+  const body = (it) => hulls(it).map(sized).sort((a, b) => b.w * b.t - a.w * a.t)[0]
   function box(it, more = 0) {
     const { w, l } = sized(it)
     const { x, y, direction } = it.me
@@ -835,6 +939,10 @@ canvas{touch-action:none;display:block}
     if (a === b || a.gone || b.gone || !a.me.visible || !b.me.visible) return false
     if (typeof b.kind.code.covers === 'function') return covers(b, a.me.x, a.me.y)
     if (typeof a.kind.code.covers === 'function') return covers(a, b.me.x, b.me.y)
+    if (a.kind.about.touch?.length || b.kind.about.touch?.length) { const others = hulls(b); return hulls(a).some((m) => others.some((n) => meets(m, n))) }
+    return meets(a, b)
+  }
+  function meets(a, b) {
     const [p, q] = [sized(a), sized(b)]
     if (side()) return Math.abs(a.me.x - b.me.x) < (p.w + q.w) / 2 + NEAR && a.me.y < b.me.y + q.t + NEAR && b.me.y < a.me.y + p.t + NEAR
     if (kit.view === '3d' && !(a.me.height < b.me.height + q.t + NEAR && b.me.height < a.me.height + p.t + NEAR)) return false
@@ -845,9 +953,13 @@ canvas{touch-action:none;display:block}
   function edges(a, b) {
     if (touching(a, b)) return 0
     if (a.kind.code.covers || b.kind.code.covers) return gap(a, b)
+    if (a.kind.about.touch?.length || b.kind.about.touch?.length) return Math.min(...hulls(a).flatMap((m) => hulls(b).map((n) => apart(m, n))))
+    return apart(a, b)
+  }
+  function apart(a, b) {
     const [p, q] = [sized(a), sized(b)]
-    const apart = (x, y, m, n) => Math.max(0, y - (x + m), x - (y + n))
-    if (side()) return Math.hypot(Math.max(0, Math.abs(a.me.x - b.me.x) - (p.w + q.w) / 2), apart(a.me.y, b.me.y, p.t, q.t))
+    const off = (x, y, m, n) => Math.max(0, y - (x + m), x - (y + n))
+    if (side()) return Math.hypot(Math.max(0, Math.abs(a.me.x - b.me.x) - (p.w + q.w) / 2), off(a.me.y, b.me.y, p.t, q.t))
     const [c, d] = [box(a), box(b)]
     const reach = ([x, y], s) => Math.min(...s.map(([x1, y1], i) => {
       const [x2, y2] = s[(i + 1) % 4]
@@ -855,7 +967,7 @@ canvas{touch-action:none;display:block}
       return Math.hypot(x - x1 - t * (x2 - x1), y - y1 - t * (y2 - y1))
     }))
     const flat = overlap(c, d) ? 0 : Math.min(...c.map((v) => reach(v, d)), ...d.map((v) => reach(v, c)))
-    return Math.hypot(flat, kit.view === '3d' ? apart(a.me.height, b.me.height, p.t, q.t) : 0)
+    return Math.hypot(flat, kit.view === '3d' ? off(a.me.height, b.me.height, p.t, q.t) : 0)
   }
   const those = (key) => all.filter((i) => (key === '*' ? !i.kind.about.ground : i.kind.key === key) && !i.gone)
   const nearest = (it, some) => [...some].filter((i) => i !== it).sort((a, b) => gap(it, a) - gap(it, b))[0]
@@ -901,47 +1013,89 @@ canvas{touch-action:none;display:block}
   function settle(it) {
     const { me, kind, was } = it
     const up = side() ? 'y' : 'height'
+    const p = body(it), r = Math.min(p.w, p.l) / 2
+    // Something that doesn't fall still goes up and down hills while it's on them.
+    const stood = me.rise <= 0 && Math.abs(was[up] - it.base) < 0.05 && Math.abs(me[up] - was[up]) < 0.05
+    let ground = 0
+    if (kit.view !== 'top' && level.land.length) {
+      ground = floor(me.x, me.y)
+      const along = Math.hypot(me.x - was.x, side() ? 0 : me.y - was.y)
+      // A cliff is a wall, unless they were put there. They may still slide along it.
+      const steep = (x, y) => floor(x, y) - me[up] > along * STEEPEST + 0.08
+      if (along > 1e-6 && (kind.about.falls || stood) && !kind.about.ground && steep(me.x, me.y)) {
+        if (!side() && !steep(me.x, was.y)) me.y = was.y
+        else if (!side() && !steep(was.x, me.y)) me.x = was.x
+        else { me.x = was.x; me.y = side() ? me.y : was.y }
+        ground = floor(me.x, me.y)
+      }
+    }
+    let base = ground
     if (kit.view === 'top' || !kind.about.falls) {
       if (me.rise) me[up] += me.rise * STEP
-      if (kit.view === '3d' && me.height < 0) { me.height = 0; me.rise = Math.max(0, me.rise) }
+      if (kit.view === '3d' && me.height < ground) { me.height = ground; me.rise = Math.max(0, me.rise) }
+      if (kit.view !== 'top' && stood && level.land.length && it.base - ground < 1) me[up] = ground
     } else {
+      const on = me.onGround && me.rise <= 0
       me.rise = Math.max(-28, me.rise - GRAVITY * (it.feel?.fall ?? 1) * STEP)
       me[up] += me.rise * STEP
       me.onGround = false
-      if (me[up] <= 0) { me[up] = 0; land(it) }
+      if (me[up] <= ground) { me[up] = ground; land(it) }
+      // Walking down a hill isn't falling off it.
+      else if (on && level.land.length && me[up] - ground < Math.hypot(me.x - was.x, side() ? 0 : me.y - was.y) * STEEPEST + 0.05) { me[up] = ground; land(it) }
     }
-    if (kind.about.solid || kind.about.ground || (kit.view !== '3d' && !kind.about.falls && me.x === was.x && me.y === was.y)) return
-    const p = sized(it)
-    for (const s of all) {
-      if (s === it || !s.kind.about.solid || s.gone || !s.me.visible) continue
+    if (kind.about.solid || kind.about.ground || (kit.view !== '3d' && !kind.about.falls && me.x === was.x && me.y === was.y)) { it.base = base; return }
+    const others = all.filter((s) => s !== it && s.kind.about.solid && !s.gone && s.me.visible).flatMap(hulls)
+    const close = level.solids.filter((s) => (side() ? Math.abs(s.me.x - me.x) < s.reach + p.w : Math.hypot(s.me.x - me.x, s.me.y - me.y) < s.reach + p.w + p.l))
+    for (const s of [...others, ...close]) {
       const q = sized(s)
+      // Who can step up onto it: whoever falls, or was standing by it.
+      const steps = s.level && (kind.about.falls || stood)
+      const here = s.level ? topOf(s, me.x, me.y) : q.t
+      const low = s.shape === 'ramp' ? 0.5 + Math.hypot(me.x - was.x, side() ? 0 : me.y - was.y) : s.level ? STEP_UP : 0
+      const top = s.me[up] + here
+      /** Stands on it. Or walks down it, when it slopes. */
+      const stand = () => {
+        const onto = top - me[up]
+        if (steps && me.rise <= 0 && onto > 0 && onto <= low) return true
+        return s.shape === 'ramp' && steps && me.rise <= 0 && onto <= 0 && onto > -0.6 && Math.abs(was[up] - it.base) < 0.05 && it.base > ground
+      }
+      const settles = () => { me[up] = top; base = Math.max(base, top); if (kind.about.falls) land(it) }
       if (side()) {
         const dx = (p.w * 0.8 + q.w) / 2 - Math.abs(me.x - s.me.x)
-        const top = s.me.y + q.t
-        if (dx <= 0 || me.y >= top || me.y + p.t <= s.me.y) continue
-        if (was.y >= top - 0.05 && me.rise <= 0) { me.y = top; land(it) }
+        if (dx <= 0) continue
+        if (s.level && stand()) { settles(); continue }
+        if (me.y >= top || me.y + p.t <= s.me.y) continue
+        if (was.y >= top - 0.05 && me.rise <= 0) { me.y = top; base = Math.max(base, top); land(it) }
         else if (was.y + p.t <= s.me.y + 0.05 && me.rise > 0) { me.y = s.me.y - p.t; me.rise = 0 }
         else me.x += me.x < s.me.x ? -dx : dx
       } else {
-        if (kit.view === '3d') {
-          const top = s.me.height + q.t
-          if (me.height >= top || me.height + p.t <= s.me.height) continue
-          if (was.height >= top - 0.05 && kind.about.falls && overlap(box(it), box(s))) { me.height = top; land(it); continue }
-        }
-        const r = Math.min(p.w, p.l) / 2
         let [x, y] = turned(me.x - s.me.x, me.y - s.me.y, -s.me.direction)
         const [hw, hl] = [q.w / 2, q.l / 2]
-        const [cx, cy] = [clamp(x, -hw, hw), clamp(y, -hl, hl)]
-        const d = Math.hypot(x - cx, y - cy)
-        if (d >= r) continue
-        if (d > 1e-6) { x = cx + ((x - cx) / d) * r; y = cy + ((y - cy) / d) * r }
-        else if (hw - Math.abs(x) < hl - Math.abs(y)) x = Math.sign(x || 1) * (hw + r)
-        else y = Math.sign(y || 1) * (hl + r)
+        const over = () => (s.shape === 'round' ? Math.hypot(x, y) < hw + r * 0.7 : overlap(box({ kind: { about: { size: { wide: p.w, long: p.l } } }, me: { x: me.x, y: me.y, direction: me.direction, size: 1 } }), box(s)))
+        if (kit.view === '3d') {
+          if (s.level && stand() && over()) { settles(); continue }
+          if (me.height >= top || me.height + p.t <= s.me.height) continue
+          if (was.height >= top - 0.05 && kind.about.falls && over()) { me.height = top; base = Math.max(base, top); land(it); continue }
+          if (s.level && was.height + p.t <= s.me.height + 0.05 && me.rise > 0 && over()) { me.height = s.me.height - p.t; me.rise = 0; continue }
+        }
+        if (s.shape === 'round') {
+          const d = Math.hypot(x, y)
+          if (d >= hw + r) continue
+          if (d > 1e-6) { x *= (hw + r) / d; y *= (hw + r) / d } else x = hw + r
+        } else {
+          const [cx, cy] = [clamp(x, -hw, hw), clamp(y, -hl, hl)]
+          const d = Math.hypot(x - cx, y - cy)
+          if (d >= r) continue
+          if (d > 1e-6) { x = cx + ((x - cx) / d) * r; y = cy + ((y - cy) / d) * r }
+          else if (hw - Math.abs(x) < hl - Math.abs(y)) x = Math.sign(x || 1) * (hw + r)
+          else y = Math.sign(y || 1) * (hl + r)
+        }
         const [bx, by] = turned(x, y, s.me.direction)
         me.x = s.me.x + bx
         me.y = s.me.y + by
       }
     }
+    it.base = base
   }
 
   // ---- running blocks ----
@@ -1098,6 +1252,7 @@ canvas{touch-action:none;display:block}
         if (tool.kind === 'ask' && typeof out !== 'boolean') throw new Error('It must give back true or false.')
         return out
       }
+      if (b.op === 'sound') { hush++; if (!quiet) sound(w.sound); return 0 }
       if (b.op === 'say') return each(w.who, (it, cast) => it.me.say(any(w.text, cast)))
       if (['set', 'setwords', 'setask', 'change'].includes(b.op)) {
         const m = known(w.var)
@@ -1137,6 +1292,7 @@ canvas{touch-action:none;display:block}
     const one = (name) => theOne(keyOf(name), cast).me
     // Blocks say which with a thing. Old words did with its name.
     const kindOf = (what) => (typeof what === 'object' ? whose.get(what)?.kind.key : keyOf(what)) || keyOf('')
+    const plays = (tools.get(b.op)?.f ?? notes.get(`${b.op}|${String(b.with?.text ?? '').trim()}`))?.plays
     const soon = (job) => { if (later.length < MOST_LATER) later.push({ b, ...job }) }
     const game = {
       vars,
@@ -1149,7 +1305,7 @@ canvas{touch-action:none;display:block}
       win: (words = 'You win!') => end(true, tidy(words)),
       lose: (words = 'Game over') => end(false, tidy(words)),
       again() { restart = true },
-      sound(n) { hush++; if (!quiet) sound(n) },
+      sound(n) { if (!plays) return; hush++; if (!quiet) sound(n) },
       message(words, seconds = 2) { hush++; news = { text: tidy(words).slice(0, 120), until: clock + clamp(num(seconds), 0, 60) } },
       follow(who, where = kit.view === '3d' ? 'behind' : 'follow') { const it = whose.get(who); if (it) { hush++; focus = it; how = where } },
       random: between,
@@ -1177,7 +1333,6 @@ canvas{touch-action:none;display:block}
     if (quiet) return
     mode = 'over'
     threads = []
-    sound(won ? 'cheer' : 'sad')
     endCard = Object.assign(document.createElement('div'), { className: 'end' })
     const again = Object.assign(document.createElement('button'), { textContent: 'Play again' })
     again.onclick = () => go()
@@ -1457,7 +1612,9 @@ canvas{touch-action:none;display:block}
       if (!at) return
       const snap = (n) => Math.round(n * 2) / 2
       drag.it.me.x = clamp(snap(at.x + drag.dx), -200, 200)
-      drag.it.me.y = clamp(snap(at.y + drag.dy), side() ? 0 : -200, 200)
+      drag.it.me.y = clamp(snap(at.y + drag.dy), side() ? Math.min(0, floor(drag.it.me.x)) : -200, 200)
+      // It rides over the hills as it's dragged.
+      if (play.level) { const { x, y } = drag.it.me; const to = resting({ x, y, height: play.places.find((p) => p.id === drag.it.place)?.height }, drag.it.kind); drag.it.me.height = num(to.height); if (side()) drag.it.me.y = to.y }
       remember(drag.it)
       drag.moved = true
     })
@@ -1510,7 +1667,7 @@ canvas{touch-action:none;display:block}
     tryEnds = clock + 1.6
     const tool = tools.get(block.op)
     const [key, move] = block.op.split('.')
-    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show', 'set', 'setwords', 'setask', 'change'].includes(block.op) ? 'do' : '')
+    const kind = tool?.kind ?? kinds.get(key)?.about.blocks.find((b) => b.id === move)?.kind ?? (['effect', 'do', 'say', 'show', 'sound', 'set', 'setwords', 'setask', 'change'].includes(block.op) ? 'do' : '')
     if (kind !== 'do') return
     thread(block, cast, (function* () { for (let n = often || tool?.again || kinds.get(key)?.about.blocks.find((b) => b.id === move)?.held ? HELD_TRIES : 1; n > 0; n--) { yield* run([block], cast); yield } })())
   }
@@ -1549,7 +1706,7 @@ canvas{touch-action:none;display:block}
         if (tool.kind !== 'do' || wrong[op]) continue
         // It should do something, for something, some of the time.
         const differs = (stirred, pick) => { set(stirred); const before = live(null, 0); set(stirred); return live(block(pick, 'start'), tool.again ? 20 : 1) !== before }
-        if (![0, 1].some((stirred) => some.some((_, pick) => differs(stirred, pick)))) wrong[op] ??= 'It does nothing that anybody could see, hear or count.'
+        if (![0, 1].some((stirred) => some.some((_, pick) => differs(stirred, pick)))) wrong[op] ??= 'It does nothing that anybody could see or count.'
       }
     } finally {
       quiet = false
@@ -1590,7 +1747,7 @@ canvas{touch-action:none;display:block}
       live(it, 45)
       const { x, y, height, speed, direction, rise } = it.me
       if (Math.abs(x) > 0.01 || Math.abs(y) > 0.01 || Math.abs(height) > 0.01 || speed || direction !== (kit.view === 'side' ? 90 : 0) || Math.abs(rise) > 0.01) problem('It moves by itself. A part must stay still until the game moves it.')
-      if (it.noise) problem('It makes sounds or effects by itself. Only moves may do that.')
+      if (it.noise) problem('It makes effects or says things by itself. Only moves may do that.')
       done(it)
     })
     for (const b of kind.about.blocks) {
@@ -1604,11 +1761,13 @@ canvas{touch-action:none;display:block}
           for (const it of [a, c]) { it.me.speed = speed; if (first) { special(it, first.id, {}); live(it, 10) } }
           live(a, 24, () => special(a, b.id, starts))
           live(c, 24)
-          const changed = state(a) !== state(c)
+          // For a moment, as something that blinks may be between two blinks.
+          let changed = false
+          for (let i = 0; i < 12 && !changed; i++) { changed = state(a) !== state(c); live(a, 1); live(c, 1) }
           done(a); done(c)
           return changed
         }
-        if (![[0], [5], ...others.map((o) => [0, o])].some(differs)) problem(`The block "${b.id}" does nothing you can see or hear.`)
+        if (![[0], [5], ...others.map((o) => [0, o])].some(differs)) problem(`The block "${b.id}" does nothing you can see.`)
       })
       for (const pick of ['min', 'max', 'zero']) guard(`The block "${b.id}" with its ${pick} number`, () => {
         const it = fresh()
@@ -1667,7 +1826,7 @@ canvas{touch-action:none;display:block}
   /** New blocks while the game runs. Only what changed starts again. */
   async function change(m) {
     const next = m.play
-    const places = JSON.stringify([play.places, play.looks, memory]) !== JSON.stringify([next.places, next.looks, m.memory ?? memory])
+    const places = JSON.stringify([play.places, play.looks, play.level, memory]) !== JSON.stringify([next.places, next.looks, next.level, m.memory ?? memory])
     play = next
     await understand(m)
     for (const m of memory) {
@@ -1698,8 +1857,9 @@ canvas{touch-action:none;display:block}
       await Promise.all(Object.entries(list).map(async ([key, v]) => { try { next.set(key, await each(v)) } catch (e) { trouble(e.message, '', key) } }))
       return next
     }
-    if (given) tools = await all(given, async (t) => ({ ...t, f: await load(t.code) }))
-    if (old) notes = await all(old, load)
+    const ready = async (code) => { const f = await load(code); return Object.assign((w) => f(w), { plays: PLAYS.test(code) }) }
+    if (given) tools = await all(given, async (t) => ({ ...t, f: await ready(t.code) }))
+    if (old) notes = await all(old, ready)
   }
 
   // One at a time, because learning new code takes a moment.
@@ -1735,17 +1895,26 @@ canvas{touch-action:none;display:block}
       else if (m.maker === 'go') go()
       else if (m.maker === 'still') still()
       else if (m.maker === 'try') tryOut(m.block)
-      else if (m.maker === 'look') { if (view.part !== m.part) { view.pan = { x: 0, y: 0 }; view.zoom = 1 } view.part = m.part; view.place = m.place ?? '' }
+      else if (m.maker === 'sound') sound(m.name)
+      else if (m.maker === 'look') { if (view.part !== m.part || view.place !== (m.place ?? '')) view.whole = null; if (view.part !== m.part) { view.pan = { x: 0, y: 0 }; view.zoom = 1 } view.part = m.part; view.place = m.place ?? '' }
       else if (m.maker === 'watch') {
         // By a timer, since a game that's out of sight, as on a phone, isn't drawn.
         clearInterval(watching?.timer)
         watching = m.on ? { draft: m.draft, timer: setInterval(report, 150) } : null
         if (watching) report()
       }
+      else if (m.maker === 'whole') {
+        // All of it at once, until they pick something.
+        const [a, b, c, d] = level.box
+        const highest = Math.max(4, ...level.solids.map((s) => s.me.y + s.kind.about.size.tall), ...play.places.map((p) => num(p.y) + 2))
+        view.whole = m.on ? (side() ? [a, Math.min(-1.5, ...level.land.map((l) => num(l.height))), c, Math.max(highest, ((c - a) * innerHeight) / innerWidth - 4)] : [a, b, c, d]) : null
+        view.pan = { x: 0, y: 0 }
+        view.zoom = 1
+      } else if (m.maker === 'hulls') view.hulls = m.on
       else if (m.maker === 'zoom') view.zoom = clamp(view.zoom * m.by, 0.3, 4)
     } catch (err) { trouble(err.message, m.part?.key ?? '') }
   }
   // For tests: what's going on, as plain numbers.
-  window.makerPeek = () => ({ mode, clock, vars: { ...vars }, parts: all.map((i) => ({ name: i.kind.name, ...Object.fromEntries(STATE.map((k) => [k, Math.round(i.me[k] * 100) / 100])), vars: { ...i.me.vars }, visible: i.me.visible, onGround: i.me.onGround })) })
+  window.makerPeek = () => ({ mode, clock, vars: { ...vars }, parts: all.map((i) => ({ name: i.kind.name, ...Object.fromEntries(STATE.map((k) => [k, Math.round(i.me[k] * 100) / 100])), vars: { ...i.me.vars }, visible: i.me.visible, onGround: i.me.onGround, colours: i.kind.about.colours, touch: i.kind.about.touch?.length ?? 0 })) })
   tell('hello')
 }

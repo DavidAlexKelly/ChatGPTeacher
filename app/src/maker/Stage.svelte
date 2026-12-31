@@ -10,18 +10,22 @@
   let frame: HTMLIFrameElement
   let on: Engine | null = null
   let open = $state(false)
+  /** They pressed Play before it was open. */
+  let early = false
   let watched: [boolean, Memory | null] = [false, null]
   const given = new Map<string, string>()
 
   const now = () => ({ memory: $state.snapshot(memory), tools: ready(tools), notes: readyNotes(notes) })
+  // Its colours and what it bumps into are in `about`, not in the code.
+  const all_of = (p: Coded) => JSON.stringify([p.about, p.code])
   const give = (p: Coded) => {
-    given.set(p.key, p.code)
+    given.set(p.key, all_of(p))
     try { return [safely(p)] } catch { return [] }
   }
   $effect(() => {
     const e = engine(frame, (t) => {
       if (t.type === 'hello') e.tell('open', { kit: $state.snapshot(kit), play, ...now(), part, parts: parts.flatMap(give) })
-      else if (t.type === 'open') { open = true; if (watched[0]) e.tell('watch', { on: true, draft: watched[1] }) }
+      else if (t.type === 'open') { open = true; if (early) { early = false; e.tell('go') } if (watched[0]) e.tell('watch', { on: true, draft: watched[1] }) }
       else if (t.type === 'pulse') playing = t.mode === 'playing' || t.mode === 'over'
       else if (t.type === 'stopped') playing = false
       hear?.(t)
@@ -31,7 +35,7 @@
   })
   $effect(() => {
     const all = parts
-    if (open) untrack(() => { for (const p of all) if (given.get(p.key) !== p.code) for (const g of give(p)) on?.tell('part', { part: g }) })
+    if (open) untrack(() => { for (const p of all) if (given.get(p.key) !== all_of(p)) for (const g of give(p)) on?.tell('part', { part: g }) })
   })
   $effect(() => { const more = { play, ...now() }; if (open) untrack(() => on?.tell('play', more)) })
   $effect(() => { if (open) on?.tell('look', { part, place }) })
@@ -39,20 +43,27 @@
   export function go() {
     frame.focus()
     playing = true
-    on?.tell('go')
+    if (open) on?.tell('go')
+    else early = true
   }
   export function still() {
-    playing = false
+    playing = early = false
     on?.tell('still')
   }
+  /** Lets them hear a sound they're choosing. */
+  export const sound = (name: string) => on?.tell('sound', { name })
   export const tryOut = (block: string) => on?.tell('try', { block })
   /** Starts or stops hearing what variables are worth. `draft` is one being changed. */
   export const watch = (on_: boolean, draft: Memory | null = null) => { watched = [on_, draft]; if (open) on?.tell('watch', { on: on_, draft }) }
+  /** All of the level at once, until they pick something. */
+  export const whole = (on_: boolean) => on?.tell('whole', { on: on_ })
+  /** Draws round what counts as touching each thing. */
+  export const hulls = (on_: boolean) => on?.tell('hulls', { on: on_ })
   export const zoom = (by: number) => on?.tell('zoom', { by })
 </script>
 
 <div>
-  <iframe bind:this={frame} title="Your game" sandbox="allow-scripts allow-pointer-lock"></iframe>
+  <iframe bind:this={frame} title="Your game" sandbox="allow-scripts allow-pointer-lock" allow="autoplay"></iframe>
   {#if !open}<p role="status">Opening your game…</p>{/if}
 </div>
 

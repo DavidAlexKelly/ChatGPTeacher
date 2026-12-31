@@ -4,6 +4,7 @@
 //! nothing gets built before the idea behind it has been learned.
 
 pub mod course;
+pub mod level;
 pub mod maker;
 mod old;
 pub mod safety;

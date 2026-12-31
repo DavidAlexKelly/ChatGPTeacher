@@ -227,6 +227,11 @@ impl Tool {
         Ok(())
     }
 
+    /// A block for playing a sound, from before every game had one. It still
+    /// works where it's used, but isn't offered.
+    pub fn only_plays(&self) -> bool {
+        self.code.trim() == "game.sound(sound)"
+    }
     /// Whether blocks already on the board would still work with this instead.
     pub fn fits(&self, old: &Tool) -> Rule {
         let slots = |t: &Tool| {

@@ -91,7 +91,7 @@ test('bad parts are caught, each for its own reason', async ({ page }) => {
   const bad = (from: string, to: string) => ({ ...hero, code: hero.code.replace(from, to) })
   const cases: [typeof hero, RegExp][] = [
     [bad('me.data.surprised = Math.max', 'me.x += 1; me.data.surprised = Math.max'), /moves by itself/],
-    [bad('me.data.surprised = Math.max', "me.sound('pop'); me.data.surprised = Math.max"), /sounds or effects by itself/],
+    [bad('me.data.surprised = Math.max', "me.burst('#fff', 3); me.data.surprised = Math.max"), /effects or says things by itself/],
     [bad('surprise(me) { me.data.surprised = 1 }', 'surprise(me) { me.data.other = 1 }'), /"surprise" does nothing/],
     [bad('surprise(me) { me.data.surprised = 1 }', 'surprise(me) { me.rise = 0 / 0 }'), /isn't a number/],
     [bad('surprise(me)', 'shock(me)'), /no code for the move "surprise"/],
@@ -411,7 +411,7 @@ for (const view of ['3d', 'top']) test(`all that a block’s code can use works,
 
 test('it keeps going when something breaks, and never freezes', async ({ page }) => {
   const { kit, parts } = kitOf('clicker')
-  parts[0].code = parts[0].code.replace('me.data.squash = 1;', 'nope();')
+  parts[0].code = parts[0].code.replace('me.data.squash = 1 }', 'nope() }')
   const broken = does("one('Cookie').move('squash')")
   const board = [
     on(b('always', {}, [broken])),
@@ -595,4 +595,44 @@ test('a key held all along works as soon as the check comes true, whatever happe
   const last = await pulls()
   await page.waitForTimeout(200)
   expect(await pulls()).toBe(last)
+})
+
+test('only the block for sounds makes one', async ({ page }) => {
+  // Counts every note that's played.
+  await page.addInitScript(() => {
+    const w = window as never as { notes: number }
+    w.notes = 0
+    const start = AudioScheduledSourceNode.prototype.start
+    AudioScheduledSourceNode.prototype.start = function (...a) { w.notes++; return start.apply(this, a) }
+  })
+  const { kit } = kitOf('kart')
+  const dog = thing('Dog', { blocks: [{ id: 'bark', says: 'bark', kind: 'do', held: false, inputs: [], tip: 't' }] })
+  dog.code = dog.code.replace('blocks: {}', "blocks: { bark(me) { me.sound('zap'); me.glow = '#ff0000' } }")
+  const made = (code: string) => asTool({ id: 'x', says: 'x', kind: 'do', again: false, slots: [{ name: 'sound', takes: 'choice', start: 'pop', options: ['pop', 'coin'] }], code, remembers: [] })
+  const places = [{ id: 'd', part: 'Dog', x: 0, y: 0, direction: 0 }]
+  const key = (k: string, x: B) => on(b('key', { key: k }, [x, count('ran')]))
+  const board = [
+    key('a', b('Dog.bark')), key('b', b('t0', { sound: 'pop' })), key('c', does("game.sound('coin'); one('Dog').sound('coin'); game.vars.other = 1")),
+    key('d', b('sound', { sound: 'woof' })), key('e', b('t1', { sound: 'pop' })), key('f', b('win')),
+  ]
+  const s = await stage(page, { kit, parts: [dog], tools: { t0: made("game.sound(sound)\ngame.vars.other = 2"), t1: made('game.sound(sound)') }, play: setup({ places, board }), notes, memory: [game('ran'), game('other')] })
+  const notesNow = () => s.frame.evaluate(() => (window as never as { notes: number }).notes)
+  await s.tell({ maker: 'go' })
+  await page.evaluate(() => document.querySelector('iframe')!.focus())
+  for (const [i, k] of ['a', 'b', 'c'].entries()) { await page.keyboard.press(k); await expect.poll(async () => (await s.peek()).vars.ran).toBe(i + 1) }
+  await page.waitForTimeout(200)
+  expect(await notesNow()).toBe(0)
+  await page.keyboard.press('d')
+  await expect.poll(notesNow).toBe(3) // A woof is two barks with a gap.
+  // One from before there was a block of our own still works.
+  await page.keyboard.press('e')
+  await expect.poll(notesNow).toBe(4)
+  await page.keyboard.press('f')
+  await expect.poll(async () => (await s.said('over')).length).toBe(1)
+  await page.waitForTimeout(200)
+  expect(await notesNow()).toBe(4)
+  // Choosing one plays it.
+  await s.tell({ maker: 'sound', name: 'meow' })
+  await expect.poll(notesNow).toBe(6)
+  expect(await s.said('trouble')).toEqual([])
 })

@@ -11,7 +11,7 @@ use club_core::course::{
     Block, BlockKind, Choice, CodeLine, Course, MemoryKind, NewMemory, PlanStep, QuestionType,
     RIGHT_NEEDED, StepState,
 };
-use club_core::maker::{Help, Kit, New, Order, View};
+use club_core::maker::{Help, Kit, New, Order, Touch, View};
 use std::time::Duration;
 
 const GAME: &str = include_str!("demo.html");
@@ -607,6 +607,10 @@ impl Model for Demo {
         self.pause(600 * job.name.len() as u64).await;
         Ok(demo_part(job))
     }
+    async fn level(&self, job: &LevelJob, _: Option<&str>, _: &Meter) -> AiResult<Plan> {
+        self.pause(1500).await;
+        demo_level(job).map_err(|e| AiError(e.to_string()))
+    }
     async fn blocks(&self, job: &BlocksJob, _: Option<&str>, _: &Meter) -> AiResult<Toolkit> {
         self.pause(900).await;
         Ok(demo_blocks(job))
@@ -648,6 +652,9 @@ fn kit_for(idea: &str) -> &'static Ready {
 
 /// A part from the ready-made kits, under whatever name was asked for.
 fn demo_part(job: &PartJob) -> String {
+    if job.look {
+        return demo_look(job);
+    }
     if !job.current.is_empty() {
         // The demo knows one trick: spinning round.
         let spin = r#""blocks": [
@@ -674,6 +681,105 @@ fn demo_part(job: &PartJob) -> String {
         View::Side | View::Top => READY[1].parts[2],
     };
     found.unwrap_or(spare).to_string()
+}
+
+/// The demo can paint a thing, and make it touch less or not at all.
+fn demo_look(job: &PartJob) -> String {
+    const COLOURS: &[(&str, &str)] = &[
+        ("red", "#e5383b"),
+        ("orange", "#f77f00"),
+        ("yellow", "#ffd60a"),
+        ("green", "#38b000"),
+        ("blue", "#3a86ff"),
+        ("purple", "#8338ec"),
+        ("pink", "#ff70a6"),
+        ("black", "#22223b"),
+        ("white", "#ffffff"),
+    ];
+    let Ok((mut about, code)) = club_core::maker::read_part(&job.current) else {
+        return job.current.clone();
+    };
+    let text = job.change.to_lowercase();
+    if let Some((_, c)) = COLOURS.iter().find(|(n, _)| text.contains(n)) {
+        for colour in about.colours.values_mut().take(1) {
+            *colour = (*c).into();
+        }
+    }
+    if text.contains("through") {
+        about.solid = false;
+    } else if text.contains("solid") {
+        about.solid = true;
+    }
+    if text.contains("middle") || text.contains("touch") {
+        let s = &about.size;
+        about.touch = vec![Touch {
+            x: 0.0,
+            y: 0.0,
+            height: 0.0,
+            wide: s.wide / 2.0,
+            long: s.long / 2.0,
+            tall: s.tall,
+        }];
+    }
+    let about = serde_json::to_string_pretty(&about).unwrap_or_default();
+    format!("<about>\n{about}\n</about>\n<code>\n{code}\n</code>")
+}
+
+/// A ready-made level for each view, with the child's own things in it.
+fn demo_level(job: &LevelJob) -> Result<Plan, serde_json::Error> {
+    let text = match job.view {
+        View::ThreeD => include_str!("../kits/levels/3d.json"),
+        View::Side => include_str!("../kits/levels/side.json"),
+        View::Top => include_str!("../kits/levels/top.json"),
+    };
+    let mut plan: Plan = serde_json::from_str(text)?;
+    // Its own things are called a, b, c and d: the first thing, a prize,
+    // something to stand on, and somebody to avoid.
+    let spots = std::mem::take(&mut plan.things);
+    let mut left = vec!["b", "d"];
+    let floor = job.things.iter().any(|(_, a)| a.ground);
+    for (n, (name, about)) in job.things.iter().enumerate() {
+        let spot = match n {
+            _ if floor => "",
+            0 => "a",
+            _ if about.solid => "c",
+            _ if left.is_empty() => "",
+            _ => left.remove(0),
+        };
+        let mine = spots.iter().filter(|t| t.name == spot);
+        let before = plan.things.len();
+        plan.things.extend(mine.map(|t| Thing {
+            name: name.clone(),
+            ..t.clone()
+        }));
+        // The rest stay where they are.
+        if plan.things.len() == before {
+            plan.things.extend(
+                job.places
+                    .iter()
+                    .filter(|p| p.0 == *name)
+                    .map(|(_, p)| Thing {
+                        name: name.clone(),
+                        x: p.x,
+                        y: p.y,
+                        height: p.height,
+                        direction: p.direction,
+                    }),
+            );
+        }
+    }
+    if floor {
+        // A road needs flat land, and trees that keep off it.
+        plan.level.land.clear();
+        plan.level.water.clear();
+        plan.level.surfaces.clear();
+        plan.level.pieces.clear();
+        plan.say = "Your floor, with woods and houses all round it.".into();
+    }
+    if job.wanted.to_lowercase().contains("snow") {
+        plan.level.ground = "#eef4fb".into();
+    }
+    Ok(plan)
 }
 
 /// Words to look for, and the hand-written block that suits them.
@@ -775,6 +881,27 @@ fn demo_help(job: &HelpJob) -> Help {
             ..say(
                 "Good idea. I'm making a banana. You decide what happens when somebody touches it!",
             )
+        };
+    }
+    if text.contains("level") {
+        return Help {
+            make: Order {
+                what: New::Level,
+                does: text,
+                ..nothing.clone()
+            },
+            ..say("I'm laying that out now, with your own things in it.")
+        };
+    }
+    if text.contains("look") {
+        return Help {
+            make: Order {
+                what: New::Look,
+                part: first,
+                does: text,
+                ..nothing.clone()
+            },
+            ..say("I'm changing how it looks. You can put it back if you don't like it.")
         };
     }
     if text.contains("whirl") || text.contains("spin") {

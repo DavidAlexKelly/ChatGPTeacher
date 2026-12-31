@@ -29,7 +29,7 @@
     error = ''
     try {
       const g = await api<{ kit: Kit; play: Partial<Play>; parts: Coded[]; tools: Tool[]; notes: Note[] }>('GET', `/mentor/makes/${m.id}`)
-      game = { ...g, play: { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, variables: [], done: [], ...g.play } }
+      game = { ...g, play: { places: [], placed: [], board: [], tricks: [], looks: {}, memory: {}, variables: [], done: [], levelled: 0, ...g.play } }
       runs++
     } catch (e) {
       error = (e as Error).message
@@ -51,7 +51,7 @@
   <div class="stack tight">
     <h3>Things in it, made by the AI</h3>
     {#each m.parts as p (p.id)}
-      <p class="item"><strong>{p.wish.icon} {p.wish.name}</strong> {p.about?.summary ?? p.wish.looks}{#if STATUS[p.status]} <span class="tag wait">{STATUS[p.status]}</span>{/if}
+      <p class="item"><strong>{p.wish.icon} {p.wish.name}</strong> {p.about?.summary ?? p.wish.looks}{#if STATUS[p.status]} <span class="tag wait">{STATUS[p.status]}</span>{/if}{#if p.change}<br /><span class="small">Being changed: <span class="said">{p.change}</span></span>{/if}
         {#if p.about?.blocks.length}<br /><span class="small soft">It can also: {p.about.blocks.map((b) => b.says.replace(/[[\]]/g, '')).join('; ')}</span>{/if}</p>
     {:else}<p class="soft">They're still choosing.</p>{/each}
   </div>
@@ -68,6 +68,16 @@
     </div>
   {:else}<p class="soft">Nothing yet.</p>{/each}
 </section>
+
+{#if m.levels.length || m.level}
+  <section class="card stack tight">
+    <h2>Levels</h2>
+    <p class="small soft">They describe one, and the AI lays it out with their own things in it.{#if m.level} Now it has {m.level}.{/if}</p>
+    {#each m.levels as l (l.id)}
+      <p class="item"><strong>{l.who === 'helper' ? 'Through the helper' : 'They described'}</strong>: <span class="said">{l.text}</span>{#if FEATURE[l.status]} <span class="tag wait">{FEATURE[l.status]}</span>{/if}</p>
+    {/each}
+  </section>
+{/if}
 
 <section class="card stack tight">
   <h2>Their blocks</h2>

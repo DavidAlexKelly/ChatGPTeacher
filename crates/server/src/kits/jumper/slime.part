@@ -39,7 +39,7 @@ export default {
     me.data.flat = Math.max(0, (me.data.flat ?? 0) - seconds)
   },
   blocks: {
-    squash(me) { me.data.flat = 1; me.sound('pop') },
+    squash(me) { me.data.flat = 1 },
   },
 }
 </code>

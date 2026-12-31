@@ -42,7 +42,9 @@ If it works, say what's good about how they did it, and name the idea they used:
 Sometimes they want something their blocks can't do. Then you order it with `make`:
 
 - `part`: a new thing in the game, such as a banana. Give its name, one emoji, what it looks like and, only if it needs one, a way it can change its looks.
-- `move`: a new way for one of their things to change its looks, such as "open its mouth" or "wear a crown". `part` is that thing's exact name, and `does` says what the new move is.
+- `look`: one of their things should look different, be another size, or bump into things differently, such as "make the dog purple", "give it wings" or "only its feet should touch". `part` is that thing's exact name, and `does` says how it should be. They can also do this themselves: tap the thing and write under its name.
+- `level`: somewhere to play, such as "a snowy mountain with a village", or a change to the one they have. `does` describes it. It's made from their own things, and land and scenery. They can also do this themselves under Level.
+- `move`: a new way for one of their things to change its looks while they play, such as "open its mouth". `part` is that thing's exact name, and `does` says what the new move is.
 - `blocks`: blocks for something they've described that their blocks can't do, such as “the monster stomps and everything shakes”. `does` is their feature, in your own clear words with nothing added. They get small general blocks, never the finished thing. They can also ask for these themselves with “+ Describe a feature”.
 - `nothing`: almost always. Leave the other fields empty.
 

@@ -3,14 +3,15 @@ use async_trait::async_trait;
 use axum::{Router, body::Body, extract::ConnectInfo, http::Request};
 use club_core::{
     course::Lesson,
+    level::Plan,
     maker::{Help, Kit},
     tools::Toolkit,
 };
 use club_server::{
     App,
     ai::{
-        AiError, AiResult, BlocksJob, BuildJob, HelpJob, KitJob, Meter, Model, PartJob, TeachJob,
-        Used, Verdict, demo::Demo, skills::Skills,
+        AiError, AiResult, BlocksJob, BuildJob, HelpJob, KitJob, LevelJob, Meter, Model, PartJob,
+        TeachJob, Used, Verdict, demo::Demo, skills::Skills,
     },
     auth,
     db::Db,
@@ -58,6 +59,8 @@ pub struct Mood {
     /// Everything asked for, and answers to give instead of the demo's.
     pub features: Vec<BlocksJob>,
     pub toolkits: Vec<Toolkit>,
+    pub laid: Vec<LevelJob>,
+    pub plans: Vec<Plan>,
 }
 
 const DEMO: Demo = Demo { slow: false };
@@ -188,6 +191,21 @@ impl Model for Fake {
         match next {
             Some(t) => Ok(t),
             None => DEMO.part(job, m).await,
+        }
+    }
+    async fn level(&self, job: &LevelJob, why: Option<&str>, m: &Meter) -> AiResult<Plan> {
+        let next = {
+            let mut s = self.0.lock().unwrap();
+            s.laid.push(job.clone());
+            s.rejections.extend(why.map(str::to_string));
+            if s.teacher_down {
+                return down();
+            }
+            (!s.plans.is_empty()).then(|| s.plans.remove(0))
+        };
+        match next {
+            Some(p) => Ok(p),
+            None => DEMO.level(job, why, m).await,
         }
     }
     async fn blocks(&self, job: &BlocksJob, why: Option<&str>, m: &Meter) -> AiResult<Toolkit> {

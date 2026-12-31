@@ -172,6 +172,12 @@ impl Turn<'_> {
                 "until" => out.push(block(&b.id, "until", self.test(b, "test"), sub("do"))),
                 "wait" => out.push(block(&b.id, "wait", number("seconds"), None)),
                 "do" => out.push(b.clone()),
+                "sound" => out.push(block(
+                    &b.id,
+                    "sound",
+                    vec![("sound", b_get(b, "sound"))],
+                    None,
+                )),
                 _ if self.is_move(b) => out.push(self.moved(b)),
                 _ => out.push(block(&b.id, "effect", vec![("text", self.text(b))], None)),
             }

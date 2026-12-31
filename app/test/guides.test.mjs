@@ -8,7 +8,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 
 test('every kit has a guide, and every guide a kit', () => {
-  const kits = readdirSync(new URL('../kits/', import.meta.url)).map((f) => f.replace('.js', '')).filter((k) => k !== 'maker')
+  const kits = readdirSync(new URL('../kits/', import.meta.url)).map((f) => f.replace('.js', '')).filter((k) => !k.startsWith('maker'))
   assert.deepEqual(guides.map((g) => g.name).sort(), kits.sort())
 })
 for (const { name, line, text, code } of guides) test(`guide: ${name}`, async () => {
