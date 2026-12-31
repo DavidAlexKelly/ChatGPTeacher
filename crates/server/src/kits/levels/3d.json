@@ -121,114 +121,6 @@
   "pieces": [
    {
     "shape": "block",
-    "x": 0,
-    "y": 0,
-    "height": 3,
-    "wide": 4,
-    "long": 14,
-    "tall": 0.35,
-    "direction": 0,
-    "pattern": "planks",
-    "colour": "#a9713c",
-    "repeat": {
-     "times": 1,
-     "x": 0,
-     "y": 0,
-     "height": 0
-    }
-   },
-   {
-    "shape": "ramp",
-    "x": 0,
-    "y": -8.4,
-    "height": 0,
-    "wide": 4,
-    "long": 3,
-    "tall": 0.7,
-    "direction": 0,
-    "pattern": "planks",
-    "colour": "#a9713c",
-    "repeat": {
-     "times": 1,
-     "x": 0,
-     "y": 0,
-     "height": 0
-    }
-   },
-   {
-    "shape": "ramp",
-    "x": 0,
-    "y": 8.4,
-    "height": 0,
-    "wide": 4,
-    "long": 3,
-    "tall": 0.7,
-    "direction": 180,
-    "pattern": "planks",
-    "colour": "#a9713c",
-    "repeat": {
-     "times": 1,
-     "x": 0,
-     "y": 0,
-     "height": 0
-    }
-   },
-   {
-    "shape": "round",
-    "x": -28,
-    "y": 41,
-    "height": 0,
-    "wide": 4,
-    "long": 4,
-    "tall": 8,
-    "direction": 0,
-    "pattern": "stone",
-    "colour": "#b8b8c2",
-    "repeat": {
-     "times": 1,
-     "x": 0,
-     "y": 0,
-     "height": 0
-    }
-   },
-   {
-    "shape": "round",
-    "x": -12,
-    "y": 41,
-    "height": 0,
-    "wide": 4,
-    "long": 4,
-    "tall": 8,
-    "direction": 0,
-    "pattern": "stone",
-    "colour": "#b8b8c2",
-    "repeat": {
-     "times": 1,
-     "x": 0,
-     "y": 0,
-     "height": 0
-    }
-   },
-   {
-    "shape": "block",
-    "x": -20,
-    "y": 41,
-    "height": 0,
-    "wide": 12,
-    "long": 1.2,
-    "tall": 5,
-    "direction": 0,
-    "pattern": "stone",
-    "colour": "#a9a9b5",
-    "repeat": {
-     "times": 1,
-     "x": 0,
-     "y": 0,
-     "height": 0
-    }
-   },
-   {
-    "shape": "block",
     "x": 10,
     "y": 14,
     "height": 0,
@@ -303,28 +195,6 @@
     "solid": false
    },
    {
-    "kind": "house",
-    "x": 14,
-    "y": -20,
-    "wide": 0,
-    "long": 0,
-    "many": 1,
-    "size": 1,
-    "colour": "#f1dfc4",
-    "solid": true
-   },
-   {
-    "kind": "house",
-    "x": 19,
-    "y": -14,
-    "wide": 0,
-    "long": 0,
-    "many": 1,
-    "size": 1,
-    "colour": "#e8b98a",
-    "solid": true
-   },
-   {
     "kind": "mountain",
     "x": -30,
     "y": 95,
@@ -345,6 +215,384 @@
     "size": 1.6,
     "colour": "#ffffff",
     "solid": false
+   }
+  ],
+  "custom": [
+   {
+    "name": "giant teapot",
+    "shapes": [
+     {
+      "shape": "ball",
+      "x": 0,
+      "y": 0,
+      "height": 0,
+      "wide": 3,
+      "long": 3,
+      "tall": 2.4,
+      "turn": 0,
+      "lean": 0,
+      "roll": 0,
+      "colour": "#5aa9e6",
+      "glow": false,
+      "solid": false
+     },
+     {
+      "shape": "post",
+      "x": 0,
+      "y": 0,
+      "height": 2.2,
+      "wide": 1.5,
+      "long": 1.5,
+      "tall": 0.2,
+      "turn": 0,
+      "lean": 0,
+      "roll": 0,
+      "colour": "#ffffff",
+      "glow": false,
+      "solid": false
+     },
+     {
+      "shape": "ball",
+      "x": 0,
+      "y": 0,
+      "height": 2.3,
+      "wide": 0.5,
+      "long": 0.5,
+      "tall": 0.5,
+      "turn": 0,
+      "lean": 0,
+      "roll": 0,
+      "colour": "#ffd166",
+      "glow": false,
+      "solid": false
+     },
+     {
+      "shape": "cone",
+      "x": 1.2,
+      "y": 0,
+      "height": 0.8,
+      "wide": 0.6,
+      "long": 0.6,
+      "tall": 1.9,
+      "turn": 0,
+      "lean": 0,
+      "roll": 50,
+      "colour": "#5aa9e6",
+      "glow": false,
+      "solid": false
+     },
+     {
+      "shape": "ring",
+      "x": -1.6,
+      "y": 0,
+      "height": 0.5,
+      "wide": 1.4,
+      "long": 0.3,
+      "tall": 1.5,
+      "turn": 0,
+      "lean": 0,
+      "roll": 0,
+      "colour": "#ffffff",
+      "glow": false,
+      "solid": false
+     }
+    ]
+   }
+  ],
+  "objects": [
+   {
+    "kind": "bridge",
+    "x": 0,
+    "y": 0,
+    "height": 0,
+    "direction": 0,
+    "wide": 0,
+    "long": 18,
+    "tall": 1.5,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "tower",
+    "x": -28,
+    "y": 41,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 9,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "tower",
+    "x": -12,
+    "y": 41,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 9,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "castle_wall",
+    "x": -20,
+    "y": 41,
+    "height": 0,
+    "direction": 180,
+    "wide": 13,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "signpost",
+    "x": 3.4,
+    "y": -28,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "house",
+    "x": 14,
+    "y": -20,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "cottage",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "house",
+    "x": 20,
+    "y": -13,
+    "height": 0,
+    "direction": 230,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "#e8b98a",
+    "trim": "",
+    "style": "timber",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "fence",
+    "x": 10,
+    "y": -23.4,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "picket",
+    "solid": true,
+    "repeat": {
+     "times": 5,
+     "x": 2,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "well",
+    "x": 11,
+    "y": -13,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "cart",
+    "x": 17,
+    "y": -9,
+    "height": 0,
+    "direction": 120,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "hay",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "windmill",
+    "x": 27,
+    "y": 27,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "market_stall",
+    "x": -7,
+    "y": -19,
+    "height": 0,
+    "direction": 140,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "giant teapot",
+    "x": -8,
+    "y": -26,
+    "height": 0,
+    "direction": 150,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": true,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "lamp",
+    "x": 2.8,
+    "y": -24,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "lantern",
+    "solid": true,
+    "repeat": {
+     "times": 3,
+     "x": 0,
+     "y": 7,
+     "height": 0
+    }
    }
   ]
  },

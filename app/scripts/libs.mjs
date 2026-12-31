@@ -78,13 +78,16 @@ for (const k of KITS) {
   cpSync(join(root, 'kits', k), to(`kits/${k}`))
   imports[`kits/${k.replace(/\.js$/, '')}`] = `kits/${k}`
 }
-// Maker opens every time a child does, so it's one file with the kits it uses inside.
-const maker = await rolldown({
-  input: join(root, 'kits/maker.js'), platform: 'browser', external: ['three'],
-  plugins: [{ name: 'kits', resolveId: (id) => (id.startsWith('kits/') ? join(root, `${id}.js`) : null) }],
-})
-await maker.write({ file: to('kits/maker.js'), format: 'esm', codeSplitting: false })
-await maker.close()
+// Maker opens every time a child does, so it's one file with the kits it uses
+// inside. The library for levels is another, as only some games need it.
+await Promise.all(['maker', 'maker-assets'].map(async (name) => {
+  const made = await rolldown({
+    input: join(root, `kits/${name}.js`), platform: 'browser', external: ['three', 'kits/maker-assets'],
+    plugins: [{ name: 'kits', resolveId: (id) => (id.startsWith('kits/') && id !== 'kits/maker-assets' ? join(root, `${id}.js`) : null) }],
+  })
+  await made.write({ file: to(`kits/${name}.js`), format: 'esm', codeSplitting: false, minify: name === 'maker-assets' })
+  await made.close()
+}))
 
 for (const p of [...PLAIN, ...Object.keys(BUNDLES)]) {
   const file = readdirSync(from(p)).find((f) => /^licen[sc]e/i.test(f))

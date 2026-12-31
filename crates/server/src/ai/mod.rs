@@ -9,8 +9,8 @@ use crate::db::Turn;
 use async_trait::async_trait;
 use club_core::{
     course::{Course, Lesson},
-    level::{Level, Plan, Thing},
-    maker::{About, Help, Kit, Place, View},
+    level::{Edits, Level, Plan, Thing},
+    maker::{About, Help, Kit, Place, Touch, View, read_part, write_part},
     tools::{Tool, Toolkit},
 };
 use std::{
@@ -92,6 +92,17 @@ pub struct PartJob {
     pub errors: Vec<String>,
 }
 
+impl PartJob {
+    /// What edits are made to: the last try, unless it was cut off.
+    pub fn edits(&self) -> &str {
+        if !self.errors.is_empty() && self.failed.contains("</code>") {
+            &self.failed
+        } else {
+            &self.current
+        }
+    }
+}
+
 /// Maker: a level, or a change to the one there is.
 #[derive(Debug, Clone)]
 pub struct LevelJob {
@@ -106,6 +117,82 @@ pub struct LevelJob {
     /// What the child has joined up so far, in words.
     pub game: String,
     pub wanted: String,
+    /// What the library has that suits it, when somebody has looked.
+    pub picks: Option<Picks>,
+    /// The last try, which didn't pass. Changes are made to that.
+    pub tried: Option<Plan>,
+}
+
+impl LevelJob {
+    /// The level they have, as a plan. None while the ground is empty.
+    pub fn now(&self) -> Option<Plan> {
+        Some(Plan {
+            say: String::new(),
+            level: self.level.clone()?,
+            things: self
+                .places
+                .iter()
+                // One that's still being made can't be put anywhere yet.
+                .filter(|(name, _)| self.things.iter().any(|(n, _)| n == name))
+                .map(|(name, p)| Thing {
+                    name: name.clone(),
+                    x: p.x,
+                    y: p.y,
+                    height: p.height,
+                    direction: p.direction,
+                })
+                .collect(),
+            left_out: vec![],
+        })
+    }
+}
+
+/// What a small model found in the library for a level.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Picks {
+    /// Kinds, and whole families of them.
+    pub kinds: Vec<String>,
+    /// What the child asked for that the library doesn't seem to have.
+    pub missing: Vec<String>,
+}
+
+/// What a small model makes of a level before a large one is asked.
+#[derive(Debug, Clone, Default)]
+pub struct Glance {
+    pub picks: Picks,
+    /// The whole change, when it's small enough to do at once.
+    pub edits: Option<Edits>,
+}
+
+/// A change to a part that needs no new code. What's empty stays as it is.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tweak {
+    pub summary: String,
+    pub colours: BTreeMap<String, String>,
+    pub solid: Option<bool>,
+    pub falls: Option<bool>,
+    pub touch: Option<Vec<Touch>>,
+}
+impl Tweak {
+    /// The part with this done, or nothing when it can't be or does nothing.
+    pub fn apply(self, part: &str) -> Option<String> {
+        let (old, code) = read_part(part).ok()?;
+        let mut about = old.clone();
+        for (name, colour) in self.colours {
+            *about.colours.get_mut(&name)? = colour;
+        }
+        about.solid = self.solid.unwrap_or(about.solid);
+        about.falls = self.falls.unwrap_or(about.falls);
+        about.touch = self.touch.unwrap_or(about.touch);
+        if about == old {
+            return None;
+        }
+        if !self.summary.trim().is_empty() {
+            about.summary = self.summary;
+        }
+        let part = write_part(&about, &code);
+        read_part(&part).ok().map(|_| part)
+    }
 }
 
 /// Maker: blocks for something a child would like in their game.
@@ -238,7 +325,16 @@ pub trait Model: Send + Sync {
     async fn kit(&self, job: &KitJob, rejected: Option<&str>, m: &Meter) -> AiResult<Kit>;
     /// The part maker's raw text.
     async fn part(&self, job: &PartJob, m: &Meter) -> AiResult<String>;
-    async fn level(&self, job: &LevelJob, rejected: Option<&str>, m: &Meter) -> AiResult<Plan>;
+    /// Looks a level over first. It only saves money, so nothing is a fine answer.
+    async fn glance(&self, _job: &LevelJob, _m: &Meter) -> AiResult<Glance> {
+        Ok(Glance::default())
+    }
+    /// A small change to how a part is, if that's all it needs. The same goes
+    /// for this.
+    async fn tweak(&self, _job: &PartJob, _m: &Meter) -> AiResult<Option<Tweak>> {
+        Ok(None)
+    }
+    async fn level(&self, job: &LevelJob, rejected: Option<&str>, m: &Meter) -> AiResult<Edits>;
     async fn blocks(&self, job: &BlocksJob, rejected: Option<&str>, m: &Meter)
     -> AiResult<Toolkit>;
     async fn help(&self, job: &HelpJob, rejected: Option<&str>, m: &Meter) -> AiResult<Help>;

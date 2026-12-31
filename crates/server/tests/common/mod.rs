@@ -3,15 +3,15 @@ use async_trait::async_trait;
 use axum::{Router, body::Body, extract::ConnectInfo, http::Request};
 use club_core::{
     course::Lesson,
-    level::Plan,
+    level::Edits,
     maker::{Help, Kit},
     tools::Toolkit,
 };
 use club_server::{
     App,
     ai::{
-        AiError, AiResult, BlocksJob, BuildJob, HelpJob, KitJob, LevelJob, Meter, Model, PartJob,
-        TeachJob, Used, Verdict, demo::Demo, skills::Skills,
+        AiError, AiResult, BlocksJob, BuildJob, Glance, HelpJob, KitJob, LevelJob, Meter, Model,
+        PartJob, TeachJob, Tweak, Used, Verdict, demo::Demo, skills::Skills,
     },
     auth,
     db::Db,
@@ -60,7 +60,11 @@ pub struct Mood {
     pub features: Vec<BlocksJob>,
     pub toolkits: Vec<Toolkit>,
     pub laid: Vec<LevelJob>,
-    pub plans: Vec<Plan>,
+    pub plans: Vec<Edits>,
+    /// What the small model makes of them first. None left finds nothing.
+    pub glances: Vec<Glance>,
+    pub glanced_at: Vec<LevelJob>,
+    pub tweaks: Vec<Tweak>,
 }
 
 const DEMO: Demo = Demo { slow: false };
@@ -193,7 +197,19 @@ impl Model for Fake {
             None => DEMO.part(job, m).await,
         }
     }
-    async fn level(&self, job: &LevelJob, why: Option<&str>, m: &Meter) -> AiResult<Plan> {
+    async fn glance(&self, job: &LevelJob, _: &Meter) -> AiResult<Glance> {
+        let mut s = self.0.lock().unwrap();
+        s.glanced_at.push(job.clone());
+        match s.glances.is_empty() {
+            true => down(),
+            false => Ok(s.glances.remove(0)),
+        }
+    }
+    async fn tweak(&self, _: &PartJob, _: &Meter) -> AiResult<Option<Tweak>> {
+        let mut s = self.0.lock().unwrap();
+        Ok((!s.tweaks.is_empty()).then(|| s.tweaks.remove(0)))
+    }
+    async fn level(&self, job: &LevelJob, why: Option<&str>, m: &Meter) -> AiResult<Edits> {
         let next = {
             let mut s = self.0.lock().unwrap();
             s.laid.push(job.clone());

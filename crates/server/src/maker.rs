@@ -45,6 +45,8 @@ const HELP_TIMEOUT: Duration = Duration::from_secs(90);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(60);
 const TRIES: u32 = 3;
 const BLOCKS_TIMEOUT: Duration = Duration::from_secs(150);
+/// For a small model that saves a large one some work.
+const GLANCE_TIMEOUT: Duration = Duration::from_secs(30);
 const LEVEL_TIMEOUT: Duration = Duration::from_secs(240);
 const DAILY_PARTS: i64 = 40;
 const DAILY_LEVELS: i64 = 30;
@@ -1427,10 +1429,7 @@ fn dressed(c: &Connection, p: &Part) -> Api<String> {
             }
         }
     }
-    Ok(format!(
-        "<about>\n{}\n</about>\n<code>\n{code}\n</code>",
-        serde_json::to_string_pretty(&about)?
-    ))
+    Ok(maker::write_part(&about, &code))
 }
 
 /// Puts a change to a part that's working on the list.
@@ -1656,6 +1655,8 @@ async fn lay_out(app: &App, kid: i64, id: i64) -> Api<()> {
             level: play.level.clone(),
             game: in_words(c, id)?.0,
             wanted: laid.text.clone(),
+            picks: None,
+            tried: None,
         };
         let names: Vec<(String, String, bool)> = owned(&all, &play)
             .into_iter()
@@ -1676,25 +1677,63 @@ async fn lay_out(app: &App, kid: i64, id: i64) -> Api<()> {
                 there: *there,
             })
             .collect();
-        let mut why: Option<String> = None;
-        for _ in 0..TRIES {
-            let asked = app.model.level(&job, why.as_deref(), &m);
-            let Some(plan) = ask("level", LEVEL_TIMEOUT, asked).await else {
-                continue;
-            };
-            if let Err(e) = plan.check(job.view, &owned) {
-                tracing::info!("level {} needs another try: {e}", laid.id);
-                why = Some(e.0);
-                continue;
-            }
-            let words = serde_json::to_string(&plan).unwrap_or_default();
+        // Whether it's good enough for the child, or what's wrong with it.
+        let passes = async |plan: &Plan| -> Result<(), String> {
+            plan.check(job.view, &owned).map_err(|e| e.0)?;
+            let words = serde_json::to_string(plan).unwrap_or_default();
             let what = format!(
                 "a level for a game. The child asked for: {}",
                 crate::ai::esc(&laid.text)
             );
             match turned_down(app, &what, job.age, &words, &m).await {
-                None => return Some(plan),
-                Some(e) => why = Some(e),
+                None => Ok(()),
+                Some(e) => Err(e),
+            }
+        };
+        let now = job.now();
+        let glance = ask("level glance", GLANCE_TIMEOUT, app.model.glance(&job, &m))
+            .await
+            .unwrap_or_default();
+        // A small change may be done already. When it isn't right, the large
+        // model starts from what the child has, as if nothing had happened.
+        if let (Some(edits), Some(now)) = (glance.edits, &now)
+            && !edits.start_again
+            && let Ok(mut plan) = edits.apply(Some(now))
+        {
+            plan.level.tidy();
+            if (&plan.level, &plan.things) != (&now.level, &now.things) {
+                match passes(&plan).await {
+                    Ok(()) => return Some(plan),
+                    Err(e) => tracing::info!("level {} needs the large model: {e}", laid.id),
+                }
+            }
+        }
+        let mut asking = LevelJob {
+            picks: Some(glance.picks),
+            ..job.clone()
+        };
+        let mut why: Option<String> = None;
+        for _ in 0..TRIES {
+            let asked = app.model.level(&asking, why.as_deref(), &m);
+            let Some(edits) = ask("level", LEVEL_TIMEOUT, asked).await else {
+                continue;
+            };
+            let base = asking.tried.as_ref().or(now.as_ref());
+            let mut plan = match edits.apply(base) {
+                Ok(plan) => plan,
+                Err(e) => {
+                    why = Some(e.0);
+                    continue;
+                }
+            };
+            plan.level.tidy();
+            match passes(&plan).await {
+                Ok(()) => return Some(plan),
+                Err(e) => {
+                    tracing::info!("level {} needs another try: {e}", laid.id);
+                    why = Some(e);
+                    asking.tried = Some(plan);
+                }
             }
         }
         None
@@ -2074,6 +2113,19 @@ async fn think(app: &App, kid: i64, id: i64) -> Api<()> {
     })
 }
 
+/// The whole of a part, when only edits to `current` came back.
+fn whole_part(text: String, current: &str) -> Result<String, String> {
+    let at = text.find("<edit>").unwrap_or(text.len());
+    if at == text.len() || text[..at].contains("<about>") {
+        return Ok(text);
+    }
+    let whole = "Send the whole part instead.";
+    if current.is_empty() {
+        return Err(format!("There's no part to edit yet. {whole}"));
+    }
+    crate::builds::edited(&text[at..], current, whole)
+}
+
 /// One try at one part. Ends with something to test-run, or a problem noted.
 async fn write(app: &App, kid: i64, id: i64) -> Api<()> {
     let (job, now) = app.db.tx(|c| {
@@ -2120,11 +2172,25 @@ async fn write(app: &App, kid: i64, id: i64) -> Api<()> {
             }
         },
         async {
-            let Some(text) = ask("part maker", PART_TIMEOUT, app.model.part(&job, &m)).await else {
-                return Err((
-                    String::new(),
-                    "The last try stopped before it was finished. Keep it simpler.".to_string(),
-                ));
+            // Another colour needs no new code. If that isn't enough, or doesn't
+            // work out, the large model has a go.
+            let small = match now.tries == 0 && job.look {
+                true => ask("part tweaker", GLANCE_TIMEOUT, app.model.tweak(&job, &m)).await,
+                false => None,
+            };
+            let text = match small.flatten().and_then(|t| t.apply(&job.current)) {
+                Some(text) => text,
+                None => {
+                    let asked = app.model.part(&job, &m);
+                    let Some(text) = ask("part maker", PART_TIMEOUT, asked).await else {
+                        return Err((
+                            job.failed.clone(),
+                            "The last try stopped before it was finished. Keep it simpler."
+                                .to_string(),
+                        ));
+                    };
+                    whole_part(text, job.edits()).map_err(|e| (job.failed.clone(), e))?
+                }
             };
             let fits = maker::read_part(&text).and_then(|(about, _)| match now.about() {
                 Some(old) if job.look => about.same_moves(&old),

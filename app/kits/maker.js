@@ -5,7 +5,7 @@
 // See app/src/maker/Stage.svelte.
 import { SOUNDS, audio } from 'kits/audio'
 import { clear } from 'kits/core'
-import { drawFlat, ground3d, plan, scenery3d } from 'kits/maker-level'
+import { drawFlat, ground3d, library, plan, scenery3d } from 'kits/maker-level'
 import { paths } from 'kits/paths'
 import { rig2d, rig3d } from 'kits/rigs'
 import { FEELS } from 'kits/vehicle'
@@ -1040,8 +1040,8 @@ canvas{touch-action:none;display:block}
       me[up] += me.rise * STEP
       me.onGround = false
       if (me[up] <= ground) { me[up] = ground; land(it) }
-      // Walking down a hill isn't falling off it.
-      else if (on && level.land.length && me[up] - ground < Math.hypot(me.x - was.x, side() ? 0 : me.y - was.y) * STEEPEST + 0.05) { me[up] = ground; land(it) }
+      // Walking down a hill isn't falling off it. On a bridge over it, it would be.
+      else if (on && level.land.length && was[up] - floor(was.x, was.y) < 0.02 && me[up] - ground < Math.hypot(me.x - was.x, side() ? 0 : me.y - was.y) * STEEPEST + 0.05) { me[up] = ground; land(it) }
     }
     if (kind.about.solid || kind.about.ground || (kit.view !== '3d' && !kind.about.falls && me.x === was.x && me.y === was.y)) { it.base = base; return }
     const others = all.filter((s) => s !== it && s.kind.about.solid && !s.gone && s.me.visible).flatMap(hulls)
@@ -1823,9 +1823,13 @@ canvas{touch-action:none;display:block}
     requestAnimationFrame(frame)
   }
 
+  /** Gets the library, if there's a level to build with it. Without it, the rest of the level is still there. */
+  const stock = (p) => library(p.level).catch((e) => trouble(`The level: ${e.message}`))
+
   /** New blocks while the game runs. Only what changed starts again. */
   async function change(m) {
     const next = m.play
+    await stock(next)
     const places = JSON.stringify([play.places, play.looks, play.level, memory]) !== JSON.stringify([next.places, next.looks, next.level, m.memory ?? memory])
     play = next
     await understand(m)
@@ -1876,6 +1880,7 @@ canvas{touch-action:none;display:block}
         addEventListener('resize', () => art.resize())
         hands(art.canvas)
         play = m.play ?? play
+        await stock(play)
         await understand(m)
         for (const p of m.parts ?? []) try { await learn(p) } catch (err) { trouble(err.message, p.key) }
         view.part = m.part ?? ''

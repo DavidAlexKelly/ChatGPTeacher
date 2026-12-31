@@ -21,6 +21,8 @@ const BUILT_IN: &[(&str, &str)] = built_in![
     "kit",
     "parts",
     "levels",
+    "level-picker",
+    "tweaks",
     "blocks",
     "helper",
     "maker-checker"

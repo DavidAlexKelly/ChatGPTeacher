@@ -163,6 +163,46 @@ test('a thing can have its own shape to bump into', async ({ page }) => {
   expect(hit.y).toBeLessThan(4.2)
 })
 
+const object = (kind: string, x: number, y: number, more: object = {}) => ({ kind, x, y, height: 0, direction: 180, wide: 0, long: 0, tall: 0, size: 1, colour: '', trim: '', style: '', solid: true, repeat: { times: 1, x: 0, y: 0, height: 0 }, ...more })
+
+test('things from the library are as solid as they look', async ({ page }) => {
+  const names = ['Bridge', 'Gate', 'House', 'Stairs', 'Soft', 'Tunnel', 'Custom']
+  const parts = names.map((name, i) => thing('3d', `p${i}`, name))
+  const leg = (x: number) => ({ shape: 'box', x, y: 0, height: 0, wide: 1, long: 1, tall: 4, turn: 0, lean: 0, roll: 0, colour: '#8338ec', glow: false, solid: true })
+  const s = await stage(page, setup('3d', parts, names.map((_, i) => at(`p${i}`, i * 20, 0)), {
+    land: [{ shape: 'plateau', x: 0, y: 10, wide: 12, long: 8, height: -4, edge: 0 }],
+    objects: [object('bridge', 0, 10, { direction: 0, long: 14 }), object('castle_gate', 20, 6), object('house', 40, 8), object('stairs', 60, 5, { direction: 0, long: 5, tall: 3 }), object('stage', 60, 9.4, { long: 4, tall: 5, height: 2.2, direction: 0 }), object('crops', 80, 5), object('tunnel', 100, 8, { direction: 0 }), object('big table', 120, 6)],
+    custom: [{ name: 'big table', shapes: [leg(-3), leg(3), { ...leg(0), wide: 8, tall: 0.5, height: 4 }] }],
+  }, walks(Object.fromEntries(names.map((n) => [n, [0, 1]])))))
+  await s.tell({ maker: 'go' })
+  const high: Record<string, number> = {}
+  let now: Part[] = []
+  await expect.poll(async () => { const p = await s.peek(); now = p.parts; for (const q of now) high[q.name] = Math.max(high[q.name] ?? 0, q.height); return p.clock }, { timeout: 20_000, intervals: [60] }).toBeGreaterThan(3)
+  const by = Object.fromEntries(now.map((p) => [p.name, p]))
+  expect(by.Bridge.y, 'over the pit').toBeGreaterThan(14)
+  expect(high.Bridge).toBeCloseTo(0.45, 1)
+  expect(by.Gate.y, 'through the gate').toBeGreaterThan(12)
+  expect(by.House.y, 'stopped by the house').toBeLessThan(6)
+  expect(high.Stairs, 'up the stairs').toBeGreaterThan(2.9)
+  for (const n of ['Soft', 'Tunnel', 'Custom']) expect(by[n].y, n).toBeGreaterThan(12)
+  expect(await s.said('trouble')).toEqual([])
+})
+
+test('from the side, a bridge crosses a pit and a house behind them is no wall', async ({ page }) => {
+  const parts = ['Bridge', 'House', 'Wall'].map((name, i) => thing('side', `p${i}`, name))
+  const s = await stage(page, setup('side', parts, [at('p0', 0, 0), at('p1', 40, 0), at('p2', 70, 0)], {
+    land: [{ shape: 'plateau', x: 8, y: 0, wide: 8, long: 1, height: -5, edge: 0 }],
+    objects: [object('bridge', 8, 0, { direction: 90, long: 12 }), object('house', 46, 0, { solid: false }), object('wall', 76, 0, { wide: 1 })],
+  }, walks({ Bridge: [1, 0], House: [1, 0], Wall: [1, 0] })))
+  await s.tell({ maker: 'go' })
+  await expect.poll(async () => (await s.peek()).clock, { timeout: 15_000 }).toBeGreaterThan(3)
+  const [bridge, house, wall] = (await s.peek()).parts
+  expect(bridge).toMatchObject({ y: 0, onGround: true })
+  expect(bridge.x).toBeGreaterThan(14)
+  expect(house.x).toBeGreaterThan(50)
+  expect(wall.x).toBeLessThan(75.6)
+})
+
 for (const view of ['3d', 'side', 'top'] as View[]) test(`the ready-made ${view} level draws, and everything stays where it was put`, async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 560 })
   const plan = JSON.parse(readFileSync(join(import.meta.dirname, `../../crates/server/src/kits/levels/${view}.json`), 'utf8'))

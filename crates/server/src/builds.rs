@@ -75,6 +75,31 @@ fn unwrap_line(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)
 }
 
+/// `current` with every `<edit>` in `edits` made to it. `whole` says what to
+/// send instead of edits that don't work.
+pub fn edited(edits: &str, current: &str, whole: &str) -> Result<String, String> {
+    let mut file = current.to_string();
+    for part in edits.split("<edit>").skip(1) {
+        let (Some(old), Some(new)) = (section(part, "old"), section(part, "new")) else {
+            return Err(format!("An edit was cut off or badly formed. {whole}"));
+        };
+        let exact = |old: &str| file.matches(old).count() == 1;
+        let (old, new) = if !old.is_empty() && exact(old) {
+            (old, new)
+        } else {
+            (unwrap_line(old), unwrap_line(new))
+        };
+        if old.is_empty() || !exact(old) {
+            let start: String = old.chars().take(80).collect();
+            return Err(format!(
+                "An edit's <old> text must appear exactly once in the current file, and this one doesn't: {start:?}. {whole}"
+            ));
+        }
+        file = file.replacen(old, new, 1);
+    }
+    Ok(file)
+}
+
 /// Reads the builder's sections, or says what's wrong in words it can act on.
 /// `current` is the file any edits apply to.
 pub fn read_reply(text: &str, current: &str) -> Result<Built, String> {
@@ -92,27 +117,11 @@ pub fn read_reply(text: &str, current: &str) -> Result<Built, String> {
         if current.is_empty() {
             return Err("There's no current file to edit. Send the whole file in <app>.".into());
         }
-        let mut html = current.to_string();
-        for part in text[edit_at..].split("<edit>").skip(1) {
-            let whole = "Send the whole file in <app> instead.";
-            let (Some(old), Some(new)) = (section(part, "old"), section(part, "new")) else {
-                return Err(format!("An edit was cut off or badly formed. {whole}"));
-            };
-            let exact = |old: &str| html.matches(old).count() == 1;
-            let (old, new) = if !old.is_empty() && exact(old) {
-                (old, new)
-            } else {
-                (unwrap_line(old), unwrap_line(new))
-            };
-            if old.is_empty() || !exact(old) {
-                let start: String = old.chars().take(80).collect();
-                return Err(format!(
-                    "An edit's <old> text must appear exactly once in the current file, and this one doesn't: {start:?}. {whole}"
-                ));
-            }
-            html = html.replacen(old, new, 1);
-        }
-        html
+        edited(
+            &text[edit_at..],
+            current,
+            "Send the whole file in <app> instead.",
+        )?
     } else {
         return Err("The reply had no <app> and no <edit>.".into());
     };

@@ -228,17 +228,135 @@
     "size": 1,
     "colour": "#2f6b46",
     "solid": false
-   },
+   }
+  ],
+  "custom": [],
+  "objects": [
    {
-    "kind": "house",
-    "x": 61,
+    "kind": "signpost",
+    "x": -19,
     "y": 0,
+    "height": 0,
+    "direction": 180,
     "wide": 0,
     "long": 0,
-    "many": 1,
+    "tall": 0,
     "size": 1,
-    "colour": "#f1dfc4",
-    "solid": false
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": false,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "windmill",
+    "x": 20,
+    "y": 0,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": false,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "fence",
+    "x": 25,
+    "y": 0,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "picket",
+    "solid": false,
+    "repeat": {
+     "times": 3,
+     "x": 2,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "castle",
+    "x": 57,
+    "y": 0,
+    "height": 0,
+    "direction": 180,
+    "wide": 12,
+    "long": 10,
+    "tall": 7,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": false,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "lamp",
+    "x": 45,
+    "y": 0,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "lantern",
+    "solid": false,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
+   },
+   {
+    "kind": "hot_air_balloon",
+    "x": 8,
+    "y": 8,
+    "height": 0,
+    "direction": 180,
+    "wide": 0,
+    "long": 0,
+    "tall": 0,
+    "size": 1,
+    "colour": "",
+    "trim": "",
+    "style": "",
+    "solid": false,
+    "repeat": {
+     "times": 1,
+     "x": 0,
+     "y": 0,
+     "height": 0
+    }
    }
   ]
  },

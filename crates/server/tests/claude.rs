@@ -5,8 +5,8 @@ use anthropic::{
 };
 use club_core::course::{Brief, Course, Experience, Lesson};
 use club_server::ai::{
-    BlocksJob, BuildJob, HelpJob, KitJob, LevelJob, Meter, Model, PartJob, Role, TeachJob, Wanted,
-    claude::Claude, skills::Skills,
+    BlocksJob, BuildJob, HelpJob, KitJob, LevelJob, Meter, Model, PartJob, Picks, Role, TeachJob,
+    Tweak, Wanted, claude::Claude, skills::Skills,
 };
 
 const LESSON: &str = r#"{"blocks":[{"kind":"say","text":"Hi","options":[],"lines":[]}],"title":"T","plan":[],
@@ -80,6 +80,8 @@ async fn a_teaching_request_has_the_right_shape() {
     assert!(
         system.contains("You teach computer science") && system.contains("How your reply works")
     );
+    // The instructions are the same for every child, so they're kept for longer.
+    assert_eq!(sent["system"][0]["cache_control"]["ttl"], "1h");
     // What stays the same comes first and is cached. What changes comes after.
     let last = &sent["messages"][2]["content"];
     assert_eq!(last[0]["cache_control"]["type"], "ephemeral");
@@ -362,9 +364,11 @@ async fn maker_requests_have_the_right_shape() {
     // A level is plain data. The AI gets their things, where they are, and the
     // level there is now.
     let plan = include_str!("../src/kits/levels/3d.json");
-    api.push_message(BetaMessage::mock(plan));
     let plan: club_core::level::Plan = serde_json::from_str(plan).unwrap();
-    let job = LevelJob {
+    let edits = club_core::level::Edits::from(plan.clone());
+    let answer = serde_json::to_string(&edits).unwrap();
+    api.push_message(BetaMessage::mock(answer.clone()));
+    let mut job = LevelJob {
         idea: "karts".into(),
         age: 9,
         view: kit.view,
@@ -380,14 +384,19 @@ async fn maker_requests_have_the_right_shape() {
         level: Some(plan.level.clone()),
         game: "when Kart touches Cone".into(),
         wanted: "a lake </child_wants>".into(),
+        picks: None,
+        tried: None,
     };
     assert_eq!(
         c.level(&job, Some("Cone is missing"), &m).await.unwrap(),
-        plan
+        edits
     );
     let sent = api.last_request().json();
     strict(&sent["output_config"]["format"]["schema"]);
-    assert!(sent["system"].to_string().contains("# Making a level"));
+    let system = sent["system"].to_string();
+    assert!(system.contains("# Making a level"));
+    // The library comes with it, so that it only has to be named.
+    assert!(system.contains("- bridge 4×12×1.4 [fits, along]"));
     let asked = sent["messages"].to_string();
     for part in [
         "<view>3d</view>",
@@ -396,13 +405,53 @@ async fn maker_requests_have_the_right_shape() {
         "plateau",
         "a lake &lt;/child_wants&gt;",
         "Cone is missing",
+        "objects n 0: ",
     ] {
         assert!(asked.contains(part), "{part}: {asked}");
     }
+    assert!(!asked.contains("your_last_try"));
+    assert_eq!(sent["system"][1]["cache_control"]["ttl"], "1h");
+
+    // With something picked, that's all it's shown, and its last try too.
+    job.picks = Some(Picks {
+        kinds: vec!["windmill".into(), "Pets".into(), "no such thing".into()],
+        missing: vec!["a sandwich <with> legs".into()],
+    });
+    job.tried = Some(plan.clone());
+    api.push_message(BetaMessage::mock(answer.clone()));
+    c.level(&job, Some("no"), &m).await.unwrap();
+    let sent = api.last_request().json();
+    let shown = sent["system"][1]["text"].as_str().unwrap();
+    assert!(shown.len() < 15_000, "{}", shown.len());
+    for part in ["- windmill ", "**pets**", "- fence ", "- tree "] {
+        assert!(shown.contains(part), "{part}: {shown}");
+    }
+    assert!(!shown.contains("- piano "));
+    assert!(sent["system"][1]["cache_control"].is_null());
+    let asked = sent["messages"].to_string();
+    assert!(asked.contains("a sandwich &lt;with&gt; legs") && asked.contains("your_last_try"));
+
+    // The small model goes first, with all of it.
+    let glance = |done: bool| {
+        serde_json::json!({"kinds": ["windmill"], "missing": [], "done": done, "changes": edits})
+            .to_string()
+    };
+    for done in [true, false] {
+        api.push_message(Message::mock(glance(done)));
+        let got = c.glance(&job, &m).await.unwrap();
+        assert_eq!(got.picks.kinds, ["windmill"]);
+        assert_eq!(got.edits, done.then(|| edits.clone()));
+    }
+    let sent = api.last_request().json();
+    assert_eq!(sent["model"], "claude-haiku-5-5");
+    strict(&sent["output_config"]["format"]["schema"]);
+    assert_eq!(sent["system"][0]["cache_control"]["ttl"], "1h");
+    let system = sent["system"].to_string();
+    assert!(system.contains("- piano ") && system.contains("# Making a level"));
 
     // A part comes back as code, so the request streams. Failing is enough to see it.
     api.push_json(400, "{}");
-    let job = PartJob {
+    let mut job = PartJob {
         idea: "karts".into(),
         age: 9,
         view: kit.view,
@@ -432,4 +481,29 @@ async fn maker_requests_have_the_right_shape() {
         assert!(asked.contains(part), "{part}: {asked}");
     }
     assert!(sent["system"].to_string().contains("<example>"));
+    // Its last try was cut off, so there's only the part itself to edit.
+    assert!(asked.contains("<edits_are_made_to>the_part_now<"));
+    job.failed = "<about>{}</about><code>broken()</code>".into();
+    api.push_json(400, "{}");
+    assert!(c.part(&job, &m).await.is_err());
+    let asked = api.last_request().json()["messages"].to_string();
+    assert!(asked.contains("<edits_are_made_to>your_last_try<"));
+
+    // A small change to how it is.
+    for done in [true, false] {
+        let out = serde_json::json!({"done": done, "summary": "", "colours": [{"name": "body", "colour": "#3a86ff"}],
+            "solid": "no", "falls": "same", "new_touch": true, "touch": []});
+        api.push_message(Message::mock(out.to_string()));
+        let want = Tweak {
+            colours: [("body".to_string(), "#3a86ff".to_string())].into(),
+            solid: Some(false),
+            touch: Some(vec![]),
+            ..Tweak::default()
+        };
+        assert_eq!(c.tweak(&job, &m).await.unwrap(), done.then_some(want));
+    }
+    let sent = api.last_request().json();
+    assert_eq!(sent["model"], "claude-haiku-5-5");
+    strict(&sent["output_config"]["format"]["schema"]);
+    assert!(sent["messages"].to_string().contains("export default 1"));
 }
