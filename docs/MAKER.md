@@ -108,6 +108,13 @@ Neither of these ever does the child's job. A look can't bring a move, and nothi
 
 **A level.** Describe one, or a change to the one there is. The AI sends plain data: land, painted surfaces, water, solid pieces, things from the library, scenery, and where the child's own things go. `crates/core/src/level.rs` says what's allowed. Every thing in the game must be in it, unless the child asked to leave it out, and it can't bring new ones. `app/kits/maker-level.js` draws it and says how high the land is, the same way in 3D, from the side and from above.
 
+**From above,** the library's things are drawn at a slant (`fromAbove`), so a person isn't a dot and a sign isn't a line. The ground isn't slanted, so what's solid is still just where a thing stands. Each picture is made from the same shapes as in 3D, and kept.
+
+- Tall things are made shorter, or they'd cover everything behind them. Castles, mazes and rooms are hardly slanted, as things go inside.
+- Farther things are drawn first. What a child's thing is behind goes see-through, so theirs are never lost.
+- Bridges, rugs and anything very low always go under a child's things.
+- What the child's own things look like is up to their `draw`, which is straight down, as they turn all the way round.
+
 - **The library** has over 2,300 kinds of thing: buildings, trees, animals, people, vehicles, furniture, food and so on. The AI names one, with a size and colours, and a function builds it from simple shapes. About 200 stand alone in `app/kits/maker-assets.js`, some with styles. The rest are in families, such as leafy trees or bikes, where one function makes many different shapes. That's far less for the AI to write. The child never sees the library, only what comes out of it.
 - **What the library hasn't got,** the AI builds itself in the level's `custom`, out of the same shapes. It's drawn and bumped into like the rest.
 - To add to the library, add a row to a family in `maker-nature.js`, `maker-places.js`, `maker-rides.js`, `maker-things.js` or `maker-life.js`, or write another `add(...)` in `maker-assets.js`. Then run `UPDATE=1 node --test test/assets.test.mjs` in `app`. That writes `crates/core/src/assets.json` again, which the server checks levels against and shows to the AI. A name can't be taken away or changed, as saved levels use it.

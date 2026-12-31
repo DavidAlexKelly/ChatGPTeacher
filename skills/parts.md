@@ -74,7 +74,7 @@ export default {
 
 **`look`**, for `3d`, runs once for each copy. Build the model from simple Three.js shapes and return it. The front faces **-z**, right is +x, and the bottom is at y = 0. 1 unit is one step. Use `MeshStandardMaterial`. No lights, no cameras, no files or pictures from anywhere: draw textures on `canvas(width, height)`. Keep it under 20,000 triangles. Put anything that `animate` or a move changes into `parts`, such as `parts.wheels = []`. Later it's at `me.parts`.
 
-**`draw`**, for `side` and `top`, runs for every frame with a canvas 2D context. 50 dots are one step, so a part 2 wide is 100 dots across. In `side`, 0, 0 is the middle of its feet, up is **below zero**, and it faces right. In `top`, 0, 0 is its centre and it faces up. The engine has already moved, turned and scaled the canvas. Draw shapes, not emoji or pictures.
+**`draw`**, for `side` and `top`, runs for every frame with a canvas 2D context. 50 dots are one step, so a part 2 wide is 100 dots across. In `side`, 0, 0 is the middle of its feet, up is **below zero**, and it faces right. In `top`, 0, 0 is its centre and it faces up. The engine turns it to face its `direction`, so draw it from straight above: head, shoulders and arms, or a car's roof. The engine has already moved, turned and scaled the canvas. Draw shapes, not emoji or pictures.
 
 **`rig`** makes a body that already walks, flaps, swims or rolls. Use it for anything alive and most vehicles: it's less to write and moves better than one made by hand. Then add what makes yours special.
 

@@ -101,7 +101,7 @@ export function plan(level, view, things = []) {
       // Each has chances of its own, so moving one thing doesn't move them all.
       const r = random(`${n}:${i}:${g.kind}`), size = clamp(num(g.size) || 1, 0.1, 10) * (one ? 1 : r.between(0.8, 1.25))
       const made = build(g.kind, { colour: g.colour, seed: i % 5 }, custom)
-      const turn = facing(made, one || NEAT.has(LIBRARY[g.kind]?.group) ? 180 : r.between(0, 360)), room = (Math.max(made.wide, made.long) * made.trunk * size) / 2
+      const turn = facing(made, one || NEAT.has(LIBRARY[g.kind]?.group) ? 180 : view === 'top' ? 180 + Math.round(r.between(-2, 2)) * 30 : r.between(0, 360)), room = (Math.max(made.wide, made.long) * made.trunk * size) / 2
       for (let t = 0; t < 12; t++) {
         const x = num(g.x) + r.between(-0.5, 0.5) * num(g.wide), y = num(g.y) + (side && !made.sky ? 0 : r.between(-0.5, 0.5) * num(g.long))
         if (!one && !made.away && (!free(x, y, room) || (!side && big.some((b) => b.room + room > 2 && Math.hypot(b.x - x, b.y - y) < b.room + room)))) continue
@@ -209,34 +209,169 @@ function flatten(made, side, turn) {
   if (!flats.has(made)) flats.set(made, new Map())
   const key = `${side}${turn}`, had = flats.get(made).get(key)
   if (had) return had
-  const box = [0, 0, 0, 0], all = made.shapes.map((q) => {
-    const at = corners(q).map(([x, y, z]) => [...turned(x, y, turn), z]), on = at.map(([x, y, z]) => [x, side ? z : y])
-    for (const [x, y] of on) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y) }
-    const middle = at.reduce((n, p) => n + p[1], 0) / at.length, one = { near: side ? (middle - Math.min(...at.map((p) => p[1]))) * (NEAR[q.s] ?? 1) - middle + (q.over ?? 0) : Math.max(...at.map((p) => p[2])) + (q.over ?? 0), glass: q.glass, colour: q.c }
-    if (q.s === 'ring') return { ...one, thick: q.l, line: on.map(([x, y], i) => { const [cx, cy] = [(on[0][0] + on[12][0]) / 2, (on[0][1] + on[12][1]) / 2], k = 1 - q.l / Math.max(q.w, 0.01); return [cx + (x - cx) * k, cy + (y - cy) * k] }) }
-    if (!FACES[q.s]) return { ...one, faces: [{ dots: hull(on), colour: q.c }], round: true }
-    return { ...one, faces: FACES[q.s].flatMap((f) => {
-      const dots = f.map((i) => on[i])
-      if (dots.reduce((n, d, i) => { const e = dots[(i + 1) % dots.length]; return n + d[0] * e[1] - d[1] * e[0] }, 0) < 1e-6) return []
-      const [a, b, c] = f.map((i) => at[i]), [u, v] = [b.map((n, i) => n - a[i]), c.map((n, i) => n - a[i])]
-      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], far = Math.hypot(...n) || 1
-      return [{ dots, colour: shade(q.c, side ? 1 + (n[2] / far) * 0.14 - (n[0] / far) * 0.1 : 0.82 + (n[2] / far) * 0.18 - (n[0] / far) * 0.12) }]
-    }) }
-  }).sort((a, b) => a.near - b.near)
-  const out = { all, box }
+  const out = side ? fromTheSide(made, turn) : fromAbove(made, turn)
   flats.get(made).set(key, out)
   return out
 }
+/** The sides of a shape that can be seen. `on` is where its corners are in the
+ * picture, and `light` says how bright one is by which way it faces. */
+const facesOf = (q, at, on, light) => FACES[q.s].flatMap((f) => {
+  const dots = f.map((i) => on[i])
+  if (spread(dots) < 1e-6) return []
+  const [a, b, c] = f.map((i) => at[i]), [u, v] = [b.map((n, i) => n - a[i]), c.map((n, i) => n - a[i])]
+  const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], far = Math.hypot(...n) || 1
+  return [{ dots, colour: shade(q.c, light(n.map((k) => k / far))) }]
+})
+/** Twice how much room some dots take up. Below 0 when they go round clockwise. */
+const spread = (dots) => dots.reduce((n, d, i) => { const e = dots[(i + 1) % dots.length]; return n + d[0] * e[1] - d[1] * e[0] }, 0)
+const reach = (box, dots) => { for (const [x, y] of dots) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y) } return box }
+const ringLine = (q, on) => on.map(([x, y]) => { const [cx, cy] = [(on[0][0] + on[12][0]) / 2, (on[0][1] + on[12][1]) / 2], k = 1 - q.l / Math.max(q.w, 0.01); return [cx + (x - cx) * k, cy + (y - cy) * k] })
+function fromTheSide(made, turn) {
+  const box = [0, 0, 0, 0], all = made.shapes.map((q) => {
+    const at = corners(q).map(([x, y, z]) => [...turned(x, y, turn), z]), on = at.map(([x, , z]) => [x, z])
+    reach(box, on)
+    const middle = at.reduce((n, p) => n + p[1], 0) / at.length, one = { near: (middle - Math.min(...at.map((p) => p[1]))) * (NEAR[q.s] ?? 1) - middle + (q.over ?? 0), glass: q.glass, colour: q.c }
+    if (q.s === 'ring') return { ...one, thick: q.l, line: ringLine(q, on) }
+    if (!FACES[q.s]) return { ...one, faces: [{ dots: hull(on), colour: q.c }], round: true }
+    return { ...one, faces: facesOf(q, at, on, (n) => 1 + n[2] * 0.14 - n[0] * 0.1) }
+  }).sort((a, b) => a.near - b.near)
+  return { all, box }
+}
+
+// From above, everything is seen a little from the front as well. Straight down,
+// a person is a dot and a signpost is a line. The ground itself isn't tilted, so
+// a thing still stands on just the spot it's solid on.
+/** How far up the picture one step of height goes. */
+const TILT = 0.7
+/** Walls with room inside, such as a castle or a maze. */
+const open = (made) => made.wide > 6 && made.long > 6 && made.solids.length > 2 && made.solids.reduce((n, q) => n + q.w * q.l, 0) < made.wide * made.long * 0.5
+/** Tall things are made shorter, or they'd cover everything behind them. */
+function tilt(made) {
+  const most = open(made) ? 2 : 2.6 + Math.max(made.wide, made.long) * 0.5
+  return Math.min(open(made) ? 0.35 : TILT, most / Math.max(made.tall, 0.1))
+}
+/** Mostly round, such as an animal, a tree or a football. All of it is seen at
+ * a slant, or its face would slide off its head. */
+const plump = (made) => !lies(made) && !made.fits && made.shapes.some((q) => q.s === 'ball' && Math.max(q.w, q.l, q.t) > 0.35 * Math.max(made.wide, made.long, made.tall) || made.sky)
+/** Whether their things are always on top of it: bridges, rugs, grass, and
+ * what they can walk about in. */
+const lies = (made) => made.over || open(made) || made.tall < 0.5 || made.solids.some((q) => q.when === 3)
+
+const belt = (from, to) => Array.from({ length: 20 }, (_, i) => { const n = (i + 1) % 20; return [[from + i, from + n, to + i], [to + i, from + n, to + n]] }).flat()
+const lid = (from, n = 20) => Array.from({ length: n - 2 }, (_, i) => [from, from + i + 1, from + i + 2])
+/** The triangles that the outside of a rounded shape is made of. */
+const TRIANGLES = {
+  post: [...belt(0, 20), ...lid(0), ...lid(20)],
+  cone: [...Array.from({ length: 20 }, (_, i) => [i, (i + 1) % 20, 20]), ...lid(0)],
+  dome: [...belt(1, 21), ...belt(21, 41), ...belt(41, 61), ...belt(61, 81), ...belt(81, 101), ...lid(101), ...lid(1)],
+  ring: lid(0, 24), 3: lid(0, 3), 4: lid(0, 4),
+}
+/** A ball's middle, and how it's stretched and tipped, which is quicker to work
+ * with than hundreds of little triangles. */
+function ballOf(on) {
+  const at = [0, 1, 2].map((k) => (on[0][k] + on[1][k]) / 2), axes = [on[1], on[82], on[87]].map((d) => d.map((n, k) => n - at[k])), sum = (i, j) => axes.reduce((n, d) => n + d[i] * d[j], 0)
+  return { at, egg: [sum(0, 0), sum(0, 1), sum(1, 1), sum(0, 2), sum(1, 2), sum(2, 2)] }
+}
+/** How near a shape is at one dot of the picture, or nothing if it isn't there. */
+function nearAt(one, x, y) {
+  const [x0, y0, x1, y1] = one.box
+  if (x < x0 || x > x1 || y < y0 || y > y1) return null
+  if (one.s === 'ball') {
+    const [dx, dy] = [x - one.at[0], y - one.at[1]], [a, b, c, e, f, g] = one.egg, all = a * c - b * b
+    if (all < 1e-12) return null
+    const [u, v] = [(c * dx - b * dy) / all, (a * dy - b * dx) / all], left = 1 - dx * u - dy * v
+    return left < 0 ? null : one.at[2] + e * u + f * v + Math.sqrt(Math.max(0, left * (g - (c * e * e - 2 * b * e * f + a * f * f) / all)))
+  }
+  let best = null
+  for (const [i, j, k] of TRIANGLES[one.s ?? one.on.length]) {
+    const a = one.on[i], b = one.on[j], c = one.on[k]
+    // Most triangles are nowhere near the dot.
+    if ((a[0] < x && b[0] < x && c[0] < x) || (a[0] > x && b[0] > x && c[0] > x) || (a[1] < y && b[1] < y && c[1] < y) || (a[1] > y && b[1] > y && c[1] > y)) continue
+    const all = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    if (Math.abs(all) < 1e-9) continue
+    const u = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / all, v = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / all
+    if (u < -1e-6 || v < -1e-6 || u + v > 1 + 1e-6) continue
+    const n = a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2])
+    if (best === null || n > best) best = n
+  }
+  return best
+}
+/** Puts shapes in the order to draw them, so that what's in front comes last. */
+function inOrder(all) {
+  const after = all.map(() => new Map()), vote = (front, back, n) => after[back].set(front, (after[back].get(front) ?? 0) + n)
+  all.forEach((a, i) => {
+    const [mx, my] = [0, 1].map((k) => a.edge.reduce((n, d) => n + d[k], 0) / a.edge.length), step = Math.max(1, Math.floor(a.edge.length / 8)), room = Math.abs(spread(a.edge)) + 1e-4
+    const dots = [[mx, my]], [x0, y0, x1, y1] = a.box, near = all.flatMap(({ box: b }, j) => (i !== j && b[0] <= x1 && b[2] >= x0 && b[1] <= y1 && b[3] >= y0 ? [j] : []))
+    if (!near.length) return
+    for (let n = 0; n < a.edge.length; n += step) for (const k of [0.5, 0.88]) dots.push([mx + (a.edge[n][0] - mx) * k, my + (a.edge[n][1] - my) * k])
+    for (const [x, y] of dots) {
+      const mine = nearAt(a, x, y)
+      if (mine === null) continue
+      for (const j of near) {
+        const its = nearAt(all[j], x, y)
+        if (its !== null && Math.abs(its - mine) > 1e-3) its > mine ? vote(j, i, room / dots.length) : vote(i, j, room / dots.length)
+      }
+    }
+  })
+  // A window is often half in its wall. When it's close, the small one wins, as
+  // it's better to see it than not.
+  const waits = all.map(() => 0), under = all.map(() => 0), size = all.map((q) => Math.abs(spread(q.edge)) + 1e-6)
+  after.forEach((m, i) => {
+    for (const [j, n] of m) {
+      const back = after[j].get(i) ?? 0, more = size[i] - size[j]
+      if (Math.abs(more) < 1e-6 ? n <= back : more > 0 ? n * 2 < back : n <= back * 2) m.delete(j)
+      else { waits[j]++; under[j] += n }
+    }
+  })
+  // The farthest of those with nothing left to go under them. When they go round
+  // in a circle, it's the one that has the smallest part of it covered wrongly.
+  const left = new Set(all.keys()), out = [], less = (i, j) => (waits[i] > 0) - (waits[j] > 0) || (waits[i] > 0 && under[i] / size[i] - under[j] / size[j]) || all[i].middle - all[j].middle || i - j
+  while (left.size) {
+    let next = -1
+    for (const i of left) if (next < 0 || less(i, next) < 0) next = i
+    left.delete(next)
+    out.push(all[next])
+    for (const [j, n] of after[next]) { waits[j]--; under[j] -= n }
+  }
+  return out
+}
+function fromAbove(made, turn) {
+  const up = tilt(made), box = [0, 0, 0, 0], shadow = [], along = plump(made) ? Math.sqrt(1 - up * up) : 1
+  const all = made.shapes.flatMap((q) => {
+    // The third number is how near it is to whoever's looking.
+    const at = corners(q).map(([x, y, z]) => [...turned(x, y, turn), z]), on = at.map(([x, y, z]) => [x, y * along + z * up, z * along - y * up])
+    if (q.s === 'ball' && along === 1) {
+      // Seen at a slant with the ground still flat, a ball would be an egg.
+      const all = Math.hypot(q.l, q.t * up), k = Math.max(q.l, q.t * up) / all, middle = (on[0][1] + on[1][1]) / 2
+      for (const d of on) d[1] = middle + (d[1] - middle) * k
+    }
+    const edge = hull(on), near = on.map((d) => d[2]), [least, most] = [Math.min(...near), Math.max(...near)]
+    reach(box, edge)
+    // The sun is up on the left. Tall things have longer shadows, but not much.
+    if (!q.glass && !made.sky) shadow.push(hull(at.map(([x, y, z]) => [x + Math.max(0, z) * up * 0.45, y * along + Math.max(0, z) * up * 0.12])))
+    const one = { s: q.s, on, edge, box: reach([Infinity, Infinity, -Infinity, -Infinity], edge), middle: (least + most) / 2, ...(q.s === 'ball' && ballOf(on)), glass: q.glass, colour: q.c }
+    if (q.s === 'ring') return { ...one, thick: q.l, line: ringLine(q, on) }
+    // Each side has its own place in the order. A bus's windows go right
+    // through it, so they're both in front of it and behind it.
+    if (FACES[q.s]) return facesOf(q, at, on, (n) => 0.9 + n[2] * 0.14 - n[0] * 0.09 - Math.max(0, -n[1]) * 0.04).map((f) => ({ glass: q.glass, on: f.dots, edge: f.dots, box: reach([Infinity, Infinity, -Infinity, -Infinity], f.dots), middle: f.dots.reduce((n, d) => n + d[2], 0) / f.dots.length, faces: [f] }))
+    const faces = [{ dots: edge, colour: q.c, round: !q.glow }]
+    if (q.s === 'post' || q.s === 'cone') {
+      const end = (from, sign) => { const dots = on.slice(from, from + 20); if (spread(dots) * sign > 1e-6) faces.push({ dots, colour: shade(q.c, sign < 0 ? 1.05 : 0.75) }) }
+      end(0, 1)
+      if (q.s === 'post') end(20, -1)
+    }
+    return { ...one, faces, round: true }
+  })
+  for (const d of shadow) reach(box, d)
+  return { all: inOrder(all), box, shadow }
+}
 const trace = (pen, dots, s) => { dots.forEach(([x, y], i) => pen[i ? 'lineTo' : 'moveTo'](x * s, -y * s)); pen.closePath() }
-function drawShapes(pen, { all }, s, side) {
-  if (!side) {
-    pen.save()
-    pen.translate(s * 0.14, s * 0.2)
+function drawShapes(pen, { all, shadow }, s) {
+  if (shadow?.length) {
     pen.fillStyle = '#0003'
     pen.beginPath()
-    for (const q of all) if (q.faces) trace(pen, hull(q.faces.flatMap((f) => f.dots)), s)
+    for (const dots of shadow) trace(pen, dots, s)
     pen.fill()
-    pen.restore()
   }
   pen.lineJoin = 'round'
   for (const q of all) {
@@ -245,6 +380,11 @@ function drawShapes(pen, { all }, s, side) {
     for (const f of q.faces) {
       // A thin line in its own colour hides the joins.
       pen.fillStyle = pen.strokeStyle = f.colour
+      if (f.round) {
+        const g = pen.createLinearGradient(q.box[0] * s, -q.box[3] * s, q.box[2] * s, -q.box[1] * s)
+        ;[1.08, 0.98, 0.8].forEach((k, i) => g.addColorStop(i / 2, shade(q.colour, k)))
+        pen.fillStyle = g
+      }
       pen.lineWidth = 0.6
       pen.beginPath()
       trace(pen, f.dots, s)
@@ -254,15 +394,16 @@ function drawShapes(pen, { all }, s, side) {
   }
   pen.globalAlpha = 1
 }
+/** From above, turning a picture in 24 steps is near enough. */
+const steps = (turn) => Math.round((((turn % 360) + 360) % 360) / 15) % 24 * 15
 // Pictures of them, so that hundreds can be drawn every frame.
 let prints = new Map()
 /** Draws one. `x`, `y` are the dots where it stands. */
 function drawOne(pen, it, x, y, s, side, sharp) {
-  // From above, turning a picture in 24 steps is near enough.
-  const turn = side ? it.turn : Math.round(it.turn / 15) * 15, flat = flatten(it.made, side, turn), [x0, y0, x1, y1] = flat.box
+  const turn = side ? it.turn : steps(it.turn), flat = flatten(it.made, side, turn), [x0, y0, x1, y1] = flat.box
   const k = s * it.size, fine = Math.pow(1.3, Math.ceil(Math.log(Math.max(0.5, k * sharp)) / Math.log(1.3)))
   const [w, h] = [Math.ceil((x1 - x0) * fine) + 4 + Math.ceil(fine * 0.3), Math.ceil((y1 - y0) * fine) + 4 + Math.ceil(fine * 0.3)]
-  if (w * h > 1.5e6) { pen.save(); pen.translate(x, y); drawShapes(pen, flat, k, side); pen.restore(); return }
+  if (w * h > 1.5e6) { pen.save(); pen.translate(x, y); drawShapes(pen, flat, k); pen.restore(); return }
   let print = prints.get(flat)
   if (print?.fine !== fine) {
     // Browsers only let a page have so many dots of canvas.
@@ -270,15 +411,70 @@ function drawOne(pen, it, x, y, s, side, sharp) {
     print = { fine, canvas: canvasOf(w, h) }
     const q = print.canvas.getContext('2d')
     q.translate(2 - x0 * fine, 2 + y1 * fine)
-    drawShapes(q, flat, fine, side)
+    drawShapes(q, flat, fine)
     prints.set(flat, print)
   }
   const z = k / fine
   pen.drawImage(print.canvas, x - (2 - x0 * fine) * z, y - (2 + y1 * fine) * z, w * z, h * z)
 }
 
-/** Everything in the level that's flat: from the side, or from above. */
-export function drawFlat(pen, p, { X, Y, scale: s, w, h }) {
+/** What's lying down, what's standing, farthest first, and what's in the sky. */
+function layers(p) {
+  if (p.layers) return p.layers
+  const all = [...p.objects, ...p.scenery], low = all.filter((q) => !q.made.sky && lies(q.made))
+  return p.layers = { low, tall: all.filter((q) => !low.includes(q)).sort((a, b) => !!a.made.sky - !!b.made.sky || b.y - a.y) }
+}
+/** A solid piece from above, with a little of its front showing. */
+function drawPiece(pen, q, X, Y, s) {
+  const [a, b] = [q.wide * s, q.long * s], up = q.shape === 'ramp' ? 0 : Math.min(q.tall * 0.4, 0.6) * s, round = q.shape === 'round'
+  const at = (x, y) => { const [i, j] = turned(x, y, q.direction); return [X(q.x) + i * s, Y(q.y) - j * s] }
+  const foot = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => at((i * q.wide) / 2, (j * q.long) / 2))
+  const path = (dots) => { pen.beginPath(); dots.forEach((d, i) => pen[i ? 'lineTo' : 'moveTo'](...d)); pen.closePath() }
+  pen.fillStyle = '#0003'
+  pen.beginPath()
+  if (round) pen.arc(X(q.x) + s * 0.12 + up * 0.3, Y(q.y) + s * 0.1, a / 2, 0, 7)
+  else foot.forEach(([x, y], i) => pen[i ? 'lineTo' : 'moveTo'](x + s * 0.12 + up * 0.3, y + s * 0.1))
+  pen.fill()
+  if (up && round) { pen.fillStyle = shade(q.colour, 0.72); pen.beginPath(); pen.arc(X(q.x), Y(q.y), a / 2, 0, Math.PI); pen.arc(X(q.x), Y(q.y) - up, a / 2, Math.PI, 0); pen.closePath(); pen.fill() }
+  // Only the sides that face down the screen can be seen.
+  else if (up) foot.forEach((c, i) => { const d = foot[(i + 1) % 4]; if (d[0] - c[0] < 0.5) return; pen.fillStyle = shade(q.colour, 0.72 - ((d[1] - c[1]) / Math.hypot(d[0] - c[0], d[1] - c[1])) * 0.06); path([c, d, [d[0], d[1] - up], [c[0], c[1] - up]]); pen.fill() })
+  pen.save()
+  pen.translate(X(q.x), Y(q.y) - up)
+  pen.rotate(q.direction * RAD)
+  if (round) { pen.beginPath(); pen.arc(0, 0, a / 2, 0, 7); pen.clip() }
+  pattern(pen, q.pattern === 'grassy' || q.pattern === 'windows' ? 'plain' : q.pattern, q.colour, -a / 2, -b / 2, a, b, s)
+  pen.strokeStyle = shade(q.colour, 0.7)
+  pen.lineWidth = s * 0.1
+  if (round) { pen.beginPath(); pen.arc(0, 0, a / 2, 0, 7); pen.stroke() } else pen.strokeRect(-a / 2, -b / 2, a, b)
+  pen.restore()
+}
+/** What stands in a level seen from above, with their things in among it.
+ * `things` are { x, y, r, draw }, and are drawn in the order they come. Nothing
+ * of theirs is ever hidden: whatever it's behind lets it show through. */
+function drawStanding(pen, tall, things, show) {
+  const front = []
+  for (const q of tall) {
+    const [x0, y0, x1, y1] = flatten(q.made, false, steps(q.turn)).box.map((n) => n * q.size)
+    const over = (t) => t.x + t.r > q.x + x0 && t.x - t.r < q.x + x1 && t.y - t.r < q.y + y1 && t.y + t.r > q.y + y0
+    // What it's standing on doesn't hide anything, so only its top half counts.
+    const hides = things.some((t) => (q.made.sky || t.y > q.y) && over(t))
+    q.veil = (q.veil ?? 1) + ((hides ? 0.5 : 1) - (q.veil ?? 1)) * 0.2
+    if (hides || q.made.sky) front.push([q, over])
+    else { pen.globalAlpha = q.veil; show(q) }
+  }
+  pen.globalAlpha = 1
+  for (const t of things) t.draw()
+  for (const [q, over] of front) {
+    pen.globalAlpha = q.veil
+    show(q)
+    pen.globalAlpha = 1
+    if (!q.made.sky) for (const t of things) if (t.y <= q.y && over(t)) t.draw()
+  }
+}
+
+/** Everything in the level that's flat: from the side, or from above, where
+ * `things` go in among it and `floors` go under it. */
+export function drawFlat(pen, p, { X, Y, scale: s, w, h, things = [], floors }) {
   const { level } = p, side = p.view === 'side', sharp = pen.getTransform?.()?.a ?? 1
   if (!level) return
   const wide = (q) => Math.max(q.made.wide, q.made.long) * q.size + 2
@@ -295,25 +491,14 @@ export function drawFlat(pen, p, { X, Y, scale: s, w, h }) {
       pen.lineWidth = s * 0.12
       pen.stroke()
     }
-    for (const q of p.pieces) {
-      if (!seen(q.x, Math.max(q.wide, q.long))) continue
-      pen.save()
-      pen.translate(X(q.x), Y(q.y))
-      pen.rotate(q.direction * RAD)
-      const [a, b] = [q.wide * s, q.long * s]
-      pen.fillStyle = '#0003'
-      pen.beginPath()
-      if (q.shape === 'round') pen.arc(s * 0.12, s * 0.18, a / 2, 0, 7)
-      else pen.rect(-a / 2 + s * 0.12, -b / 2 + s * 0.18, a, b)
-      pen.fill()
-      if (q.shape === 'round') { pen.beginPath(); pen.arc(0, 0, a / 2, 0, 7); pen.clip() }
-      pattern(pen, q.pattern === 'grassy' || q.pattern === 'windows' ? 'plain' : q.pattern, q.colour, -a / 2, -b / 2, a, b, s)
-      pen.strokeStyle = shade(q.colour, 0.7)
-      pen.lineWidth = s * 0.1
-      if (q.shape === 'round') { pen.beginPath(); pen.arc(0, 0, a / 2, 0, 7); pen.stroke() } else pen.strokeRect(-a / 2, -b / 2, a, b)
-      pen.restore()
-    }
-    for (const q of [...p.objects, ...p.scenery]) if (seen(q.x, wide(q)) && Y(q.y) > -wide(q) * s && Y(q.y) < h + wide(q) * s) drawOne(pen, q, X(q.x), Y(q.y), s, false, sharp)
+    // The low ones first, as the rest can stand on them.
+    p.stack ??= [...p.pieces].sort((a, b) => num(a.height) + a.tall - num(b.height) - b.tall || b.y - a.y)
+    for (const q of p.stack) if (seen(q.x, Math.max(q.wide, q.long))) drawPiece(pen, q, X, Y, s)
+    const { low, tall } = layers(p), show = (q) => drawOne(pen, q, X(q.x), Y(q.y), s, false, sharp)
+    const there = (q) => { const r = wide(q) + q.made.tall * q.size * TILT; return seen(q.x, r) && Y(q.y) > -r * s && Y(q.y) < h + r * s }
+    for (const q of low) if (there(q)) show(q)
+    floors?.()
+    drawStanding(pen, tall.filter(there), things, show)
     return
   }
   // From the side. Far things first, then the land, then what's solid.
